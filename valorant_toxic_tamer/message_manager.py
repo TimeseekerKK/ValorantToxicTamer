@@ -437,7 +437,7 @@ class MessageManager:
         for row in rows:
             affected.add(entries[row]["category"])
             entries[row] = {**entries[row], "category": category}
-        return self._edit_entries(entries, affected, change=("metadata", ()))
+        return self._edit_entries(entries, affected, change=("move_category", tuple(rows)))
 
     def swap(self, row, target):
         entries = self._library["messages"].copy()

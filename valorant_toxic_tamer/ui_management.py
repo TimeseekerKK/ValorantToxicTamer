@@ -28,6 +28,7 @@ class ManagementPage(QWidget):
         self._render_revision = -1
         self._category_signature = None
         self._items_by_key = {}
+        self._visible_count = 0
         self._suspended_state = None
         columns = QHBoxLayout(self)
         columns.setContentsMargins(0, 8, 0, 0)
@@ -528,8 +529,9 @@ class ManagementPage(QWidget):
                 self.list_widget.insertItem(second, left)
                 self._set_message_item(right, first)
                 self._set_message_item(left, second)
-            elif kind == "metadata":
-                for index in range(self.host.messages.count):
+            elif kind in ("metadata", "move_category"):
+                category_rows = changed if kind == "move_category" else range(self.host.messages.count)
+                for index in category_rows:
                     self._set_message_category(self.list_widget.item(index), index)
             else:
                 self.list_widget.clear()
@@ -555,7 +557,9 @@ class ManagementPage(QWidget):
                     self.list_widget.clearSelection()
                     for item in surviving:
                         item.setSelected(True)
-            if kind == "edit" and not self.search.text().strip():
+            if kind == "move_category" and not self.search_timer.isActive():
+                self._filter_rows(changed)
+            elif kind == "edit" and not self.search.text().strip():
                 self.update_actions()
             else:
                 self.filter_messages()
@@ -567,7 +571,8 @@ class ManagementPage(QWidget):
                     item.setSelected(True)
                 if current_key is None:
                     self.list_widget.setCurrentRow(-1)
-            self.list_widget.doItemsLayout()
+            if kind != "move_category" or self.view_category.currentData() != ALL_CATEGORY:
+                self.list_widget.doItemsLayout()
             anchor = self._items_by_key.get(anchor_key)
             if anchor is not None and not anchor.isHidden():
                 self.list_widget.scrollToItem(anchor, QListWidget.ScrollHint.PositionAtTop)
@@ -594,29 +599,42 @@ class ManagementPage(QWidget):
         self.search_timer.stop()
         if self._suspended_state is not None:
             return
+        self._filter_rows()
+
+    def _filter_rows(self, changed=None):
+        messages = self.host.messages
         query = self.search.text().strip().casefold()
         cid = self.view_category.currentData() or ALL_CATEGORY
         self.list_widget.itemDelegate().set_show_categories(cid == ALL_CATEGORY)
-        category_rows = set(self.host.messages.rows_for(cid))
-        visible = []
+        rows = range(messages.count) if changed is None else changed
+        visible = 0 if changed is None else self._visible_count
         self.list_widget.setUpdatesEnabled(False)
         try:
-            for row, (_, text) in enumerate(self.host.messages.iter_messages()):
-                matches = row in category_rows and (not query or query in text.casefold())
-                self.list_widget.item(row).setHidden(not matches)
-                if matches:
-                    visible.append(row)
-            current = self.list_widget.currentRow()
-            if current not in visible:
+            for row in rows:
+                item = self.list_widget.item(row)
+                matches = ((cid == ALL_CATEGORY or messages.category_for(row) == cid)
+                           and (not query or query in messages.text_at(row).casefold()))
+                was_visible = not item.isHidden()
+                if matches != was_visible:
+                    item.setHidden(not matches)
+                visible += matches
+                if changed is not None:
+                    visible -= was_visible
+            self._visible_count = visible
+            current = self.list_widget.currentItem()
+            if current is None or current.isHidden():
                 selected = self.selected_rows()
                 if selected:
                     self.list_widget.setCurrentItem(self.list_widget.item(selected[0]), QItemSelectionModel.SelectionFlag.NoUpdate)
                 else:
-                    self.list_widget.setCurrentRow(visible[0] if visible else -1)
+                    first = -1
+                    if visible:
+                        first = next(row for row in messages.rows_for(cid) if not self.list_widget.item(row).isHidden())
+                    self.list_widget.setCurrentRow(first)
         finally:
             self.list_widget.setUpdatesEnabled(True)
-        count = len(category_rows)
-        self.count_label.setText(f"{len(visible)} / {count} 条" if query else f"{count} 条")
+        count = messages.category_count(cid)
+        self.count_label.setText(f"{visible} / {count} 条" if query else f"{count} 条")
         if query and not visible:
             scope = self.host.messages.category_name(cid)
             self.no_matches.setText(f"在「{scope}」中找不到匹配消息。")

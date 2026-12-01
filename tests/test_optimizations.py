@@ -78,6 +78,40 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(self.messages._positions, positions)
         self.assertEqual(MessageManager(self.messages.path).selected_categories, [cid])
 
+    def test_moving_one_of_20000_rows_updates_one_category(self):
+        page = self.window.management
+        category = self.messages.create_category("目标")
+        self.messages.replace([f"消息 {i}" for i in range(20000)])
+        page.reload_messages()
+        page.list_widget.setCurrentRow(10000)
+        with patch.object(page, "_set_message_category", wraps=page._set_message_category) as update, patch.object(
+                self.messages, "category_for", wraps=self.messages.category_for) as lookup:
+            page.assign_category(category)
+            update.assert_called_once_with(page.list_widget.item(10000), 10000)
+            self.assertLess(lookup.call_count, 10)
+        self.assertEqual(page.selected_rows(), [10000])
+        self.assertEqual(self.messages.rows_for(category), [10000])
+
+    def test_filtered_move_updates_count_and_selects_remaining_match(self):
+        page = self.window.management
+        source = self.messages.category_for(0)
+        target = self.messages.create_category("目标")
+        page.reload_messages()
+        page.view_category.setCurrentIndex(page.view_category.findData(source))
+        page.search.setText("消息 01")
+        page.filter_messages()
+        page.list_widget.setCurrentRow(10)
+        page.list_widget.item(11).setSelected(True)
+        page.assign_category(target)
+        self.assertEqual(page.count_label.text(), "8 / 118 条")
+        self.assertEqual(page.selected_rows(), [12])
+        self.assertTrue(page.list_widget.item(10).isHidden())
+        self.assertTrue(page.list_widget.item(11).isHidden())
+        page.search.setText("消息 119")  # Move before the debounce timer fires.
+        page.assign_category(target)
+        self.assertEqual(page.selected_rows(), [119])
+        self.assertEqual(page.count_label.text(), "1 / 117 条")
+
     def test_failed_edits_never_mutate_shared_entries_or_progress(self):
         cid = self.messages.create_category("类别")
         self.messages.advance()
