@@ -1,4 +1,5 @@
 """Shared UI primitives and list rendering; no persistence or page workflows."""
+from array import array
 from collections import OrderedDict
 from html import escape
 
@@ -63,6 +64,9 @@ class MessageDelegate(QStyledItemDelegate):
         self._column_widths = None
         self._sizes = OrderedDict()
         self._show_categories = False
+        self._row_heights = OrderedDict()
+        self._height_revision = -1
+        self._active_heights = None
 
     def set_show_categories(self, show):
         if self._show_categories != show:
@@ -86,7 +90,49 @@ class MessageDelegate(QStyledItemDelegate):
         return self._column_widths
 
     def sizeHint(self, option, index):
+        if self._active_heights is not None:
+            viewport, width, heights, sizes, metrics, reserved = self._active_heights
+            row = index.row()
+            if viewport.width() == width and 0 <= row < len(heights):
+                height = heights[row]
+                if height:
+                    return sizes[height]
+                text = index.data(Qt.ItemDataRole.UserRole) or ""
+                size = self.measure_text(text, metrics, width, reserved)
+                heights[row] = size.height()
+                sizes[size.height()] = size
+                return size
         return self.size_for_text(index.data(Qt.ItemDataRole.UserRole) or "")
+
+    def layout_heights(self):
+        widget = self.page.list_widget
+        messages = self.page.host.messages
+        count = widget.count()
+        if (not count or count != messages.count
+                or self.page._render_revision != messages.revision):
+            return None
+        viewport = widget.viewport()
+        width = viewport.width()
+        if self._height_revision != messages.revision:
+            kind, changed = messages.last_change
+            if self._height_revision + 1 == messages.revision and kind == "edit":
+                for heights, _ in self._row_heights.values():
+                    for row in changed:
+                        heights[row] = 0
+            else:
+                self._row_heights.clear()
+            self._height_revision = messages.revision
+        reserved = sum(self.column_widths()) + 40
+        key = (count, width, widget.font().key(), widget.logicalDpiY(), widget.logicalDpiX(), reserved)
+        if key not in self._row_heights:
+            # A scrollbar can change the viewport width during restoration.
+            # Keep at most two geometries, with four bytes per row for each.
+            if len(self._row_heights) == 2:
+                self._row_heights.popitem(last=False)
+            self._row_heights[key] = array("I", [0]) * count, {}
+        self._row_heights.move_to_end(key)
+        heights, sizes = self._row_heights[key]
+        return viewport, width, heights, sizes, widget.fontMetrics(), reserved
 
     def size_for_text(self, text):
         number, upcoming, category = self.column_widths()
@@ -97,13 +143,17 @@ class MessageDelegate(QStyledItemDelegate):
         if cached is not None:
             self._sizes.move_to_end(key)
             return cached
-        rect = self.page.list_widget.fontMetrics().boundingRect(
-            QRect(0, 0, width, 100000), Qt.TextFlag.TextWordWrap, text)
-        size = QSize(width + reserved, max(42, rect.height() + 18))
+        size = self.measure_text(text, self.page.list_widget.fontMetrics(), width + reserved, reserved)
         self._sizes[key] = size
         if len(self._sizes) > 25000:
             self._sizes.popitem(last=False)
         return size
+
+    @staticmethod
+    def measure_text(text, metrics, viewport_width, reserved):
+        width = max(1, viewport_width - reserved)
+        rect = metrics.boundingRect(QRect(0, 0, width, 100000), Qt.TextFlag.TextWordWrap, text)
+        return QSize(width + reserved, max(42, rect.height() + 18))
 
     def category_rect(self, rect, upcoming_width, category_width):
         return QRect(rect.right() - upcoming_width - category_width - 14,
@@ -183,6 +233,18 @@ class MessageList(QListWidget):
             QAbstractItemView.dataChanged(self, top_left, bottom_right, roles)
         else:
             super().dataChanged(top_left, bottom_right, roles)
+
+    def doItemsLayout(self):
+        self.layout_timer.stop()
+        delegate = self.itemDelegate()
+        if not isinstance(delegate, MessageDelegate):
+            return super().doItemsLayout()
+        previous = delegate._active_heights
+        delegate._active_heights = delegate.layout_heights()
+        try:
+            super().doItemsLayout()
+        finally:
+            delegate._active_heights = previous
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

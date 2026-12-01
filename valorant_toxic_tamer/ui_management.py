@@ -580,7 +580,9 @@ class ManagementPage(QWidget):
                     item.setSelected(True)
                 if current_key is None:
                     self.list_widget.setCurrentRow(-1)
-            if needs_layout:
+            if restoring:
+                self.list_widget.executeDelayedItemsLayout()
+            elif needs_layout:
                 self.list_widget.doItemsLayout()
             anchor = self._items_by_key.get(anchor_key)
             if anchor is not None and not anchor.isHidden():

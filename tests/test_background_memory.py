@@ -113,6 +113,25 @@ class BackgroundMemoryTests(unittest.TestCase):
         self.assertEqual(page.list_widget.count(), 300)
         self.assertFalse(self.window.background_timer.isActive())
 
+    def test_restored_row_geometry_tracks_hidden_edits_and_replacement(self):
+        widget = self.window.management.list_widget
+        def height(row):
+            return widget.visualItemRect(widget.item(row)).height()
+
+        short = height(20)
+        self.wait_for_release()
+        self.messages.edit_message(20, "宽度变化时需要重新换行" * 50)
+        self.window.reveal()
+        self.app.processEvents()
+        self.assertGreater(height(20), short)
+        self.assertEqual(height(21), short)
+        self.wait_for_release()
+        self.messages.replace(["短句"] * 21 + ["很长的消息" * 100] + ["短句"] * 278)
+        self.window.reveal()
+        self.app.processEvents()
+        self.assertEqual(height(20), short)
+        self.assertGreater(height(21), short)
+
     def test_update_or_modal_dialog_keeps_list_until_it_is_safe_to_release(self):
         self.window.updater.busy = True
         self.wait_for_release()
