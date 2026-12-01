@@ -78,6 +78,25 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(self.messages._positions, positions)
         self.assertEqual(MessageManager(self.messages.path).selected_categories, [cid])
 
+    def test_edit_relayouts_only_for_height_or_visibility_changes(self):
+        page = self.window.management
+        widget = page.list_widget
+        widget.setCurrentRow(10)
+        self.app.processEvents()
+        with patch.object(widget, "doItemsLayout", wraps=widget.doItemsLayout) as layout:
+            page.change(lambda: self.messages.edit_message(10, "消息 010A"), 10)
+            self.app.processEvents()
+            layout.assert_not_called()
+        old_height = widget.visualItemRect(widget.item(10)).height()
+        page.change(lambda: self.messages.edit_message(10, "长消息" * 150), 10)
+        self.app.processEvents()
+        self.assertGreater(widget.visualItemRect(widget.item(10)).height(), old_height)
+        page.search.setText("长消息")
+        page.filter_messages()
+        page.change(lambda: self.messages.edit_message(10, "短消息"), 10)
+        self.assertTrue(widget.item(10).isHidden())
+        self.assertEqual(page.count_label.text(), "0 / 120 条")
+
     def test_moving_one_of_20000_rows_updates_one_category(self):
         page = self.window.management
         category = self.messages.create_category("目标")

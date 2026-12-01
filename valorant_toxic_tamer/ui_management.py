@@ -506,9 +506,20 @@ class ManagementPage(QWidget):
         try:
             incremental = not restoring and self._render_revision + 1 == self.host.messages.revision
             kind, changed = self.host.messages.last_change if incremental else ("reset", ())
+            needs_layout = kind != "move_category" or self.view_category.currentData() != ALL_CATEGORY
             if kind == "edit":
+                needs_layout = False
                 for index in changed:
-                    self._set_message_item(self.list_widget.item(index), index)
+                    item = self.list_widget.item(index)
+                    measure = self.list_widget.itemDelegate().size_for_text
+                    old_size = measure(item.data(Qt.ItemDataRole.UserRole))
+                    new_size = measure(self.host.messages.text_at(index))
+                    self.list_widget.fixed_height_edit = old_size == new_size
+                    try:
+                        self._set_message_item(item, index)
+                    finally:
+                        self.list_widget.fixed_height_edit = False
+                    needs_layout |= old_size != new_size
             elif kind == "append":
                 for index in range(changed[0], self.host.messages.count):
                     item = QListWidgetItem()
@@ -557,10 +568,8 @@ class ManagementPage(QWidget):
                     self.list_widget.clearSelection()
                     for item in surviving:
                         item.setSelected(True)
-            if kind == "move_category" and not self.search_timer.isActive():
+            if kind in ("move_category", "edit") and not self.search_timer.isActive():
                 self._filter_rows(changed)
-            elif kind == "edit" and not self.search.text().strip():
-                self.update_actions()
             else:
                 self.filter_messages()
             if restoring:
@@ -571,7 +580,7 @@ class ManagementPage(QWidget):
                     item.setSelected(True)
                 if current_key is None:
                     self.list_widget.setCurrentRow(-1)
-            if kind != "move_category" or self.view_category.currentData() != ALL_CATEGORY:
+            if needs_layout:
                 self.list_widget.doItemsLayout()
             anchor = self._items_by_key.get(anchor_key)
             if anchor is not None and not anchor.isHidden():

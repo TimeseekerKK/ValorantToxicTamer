@@ -4,7 +4,7 @@ from html import escape
 
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPen
-from PySide6.QtWidgets import (QFrame, QLabel, QListWidget, QSizePolicy, QStyledItemDelegate,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QLabel, QListWidget, QSizePolicy, QStyledItemDelegate,
                                QStyle, QStyleOptionViewItem, QToolTip)
 
 from .ui_theme import MUTED, RED, TEXT, CutButton
@@ -86,10 +86,12 @@ class MessageDelegate(QStyledItemDelegate):
         return self._column_widths
 
     def sizeHint(self, option, index):
+        return self.size_for_text(index.data(Qt.ItemDataRole.UserRole) or "")
+
+    def size_for_text(self, text):
         number, upcoming, category = self.column_widths()
         reserved = number + upcoming + category + 40
         width = max(1, self.page.list_widget.viewport().width() - reserved)
-        text = index.data(Qt.ItemDataRole.UserRole) or ""
         key = (text, self._column_key, width, reserved)
         cached = self._sizes.get(key)
         if cached is not None:
@@ -169,10 +171,18 @@ class MessageDelegate(QStyledItemDelegate):
 class MessageList(QListWidget):
     def __init__(self):
         super().__init__()
+        self.fixed_height_edit = False
         self.layout_timer = QTimer(self)
         self.layout_timer.setSingleShot(True)
         self.layout_timer.setInterval(60)
         self.layout_timer.timeout.connect(self.doItemsLayout)
+
+    def dataChanged(self, top_left, bottom_right, roles):
+        if self.fixed_height_edit:
+            # Update editors, accessibility and paint without QListView's relayout.
+            QAbstractItemView.dataChanged(self, top_left, bottom_right, roles)
+        else:
+            super().dataChanged(top_left, bottom_right, roles)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
