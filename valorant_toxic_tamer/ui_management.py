@@ -730,8 +730,8 @@ class ManagementPage(QWidget):
             self.import_worker = ImportWorker(Path(path), tuple(self.host.messages.messages), self)
             self.import_worker.finished.connect(self._import_prepared)
             self.host.result_label.setText("正在读取并检查导入文件…")
-            self.update_actions()
             self.import_worker.start()
+            self.update_actions()
 
     def cancel_import(self):
         if self.import_worker is not None:
@@ -744,6 +744,7 @@ class ManagementPage(QWidget):
         worker = self.import_worker
         if worker is None:
             return
+        self.cancel_import_button.hide()
         try:
             if self.host.closing:
                 return
