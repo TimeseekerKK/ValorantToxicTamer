@@ -789,13 +789,24 @@ class ManagementPage(QWidget):
         else:
             self.host.result_label.setText("已取消导入，现有消息未更改。")
 
+    def _export_destination(self, path):
+        destination = Path(path)
+        resolved = destination.resolve()
+        data_files = [self.host.messages.path, self.host.config.path, self.host.updater.preferences_path]
+        if self.host.wheel_settings is not None:
+            data_files.append(self.host.wheel_settings.path)
+        if any(resolved == file.resolve() for file in data_files):
+            raise ValueError("请选择其他文件名，避免覆盖程序的本地数据文件。")
+        return destination
+
     def export_txt(self):
         path, _ = QFileDialog.getSaveFileName(self, "导出 TXT", "messages.txt", "文本文件 (*.txt)")
         if path:
             try:
-                self.host.messages.export_txt(Path(path), self.view_category.currentData() or ALL_CATEGORY)
+                destination = self._export_destination(path)
+                self.host.messages.export_txt(destination, self.view_category.currentData() or ALL_CATEGORY)
                 self.host.result_label.setText(f"已导出到 {path}")
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 self.host.error(exc)
 
     def export_backup(self):
@@ -805,11 +816,7 @@ class ManagementPage(QWidget):
         if not path or self.host.closing:
             return
         try:
-            destination = Path(path)
-            resolved = destination.resolve()
-            data_files = (self.host.messages.path, self.host.config.path, self.host.updater.preferences_path)
-            if any(resolved == file.resolve() for file in data_files):
-                raise ValueError("请选择其他文件名，避免覆盖程序的本地数据文件。")
+            destination = self._export_destination(path)
             self.host.messages.export_backup(destination)
             self.host.result_label.setText(f"消息库已备份到 {destination}")
         except (OSError, ValueError, RuntimeError) as exc:

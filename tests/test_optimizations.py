@@ -16,6 +16,7 @@ from valorant_toxic_tamer.diagnostics import configure_logging
 from valorant_toxic_tamer.message_manager import MessageManager, ALL_CATEGORY, validate_library
 from valorant_toxic_tamer.sender import Sender
 from valorant_toxic_tamer.ui import MainWindow
+from valorant_toxic_tamer.wheel_settings import WheelSettings
 
 
 class IncrementalTests(unittest.TestCase):
@@ -126,6 +127,36 @@ class IncrementalTests(unittest.TestCase):
         self.assertIs(widget.item(28), retained)
         self.assertEqual(retained.text(), "29   消息 030")
         self.assertEqual(MessageManager(self.messages.path).messages, self.messages.messages)
+
+    def test_exports_reject_each_live_data_file(self):
+        page = self.window.management
+        wheel = WheelSettings(self.messages.path.with_name("category-wheel.json"))
+        wheel.save(False, [])
+        self.window.wheel_settings = wheel
+        for path in (self.messages.path, self.config.path, self.window.updater.preferences_path, wheel.path):
+            before = path.read_bytes()
+            for export in (page.export_txt, page.export_backup):
+                with self.subTest(path=path, action=export.__name__), patch(
+                        "valorant_toxic_tamer.ui_management.QFileDialog.getSaveFileName", return_value=(str(path), "")):
+                    self.window.error.reset_mock()
+                    export()
+                    self.window.error.assert_called_once()
+                    self.assertEqual(path.read_bytes(), before)
+
+    def test_txt_export_replaces_only_after_success(self):
+        path = self.messages.path.with_name("export.txt")
+        path.write_bytes(b"previous export")
+        with patch("valorant_toxic_tamer.config_manager.os.replace", side_effect=OSError("locked")):
+            with self.assertRaises(OSError):
+                self.messages.export_txt(path)
+        self.assertEqual(path.read_bytes(), b"previous export")
+        self.assertFalse(list(path.parent.glob("*.tmp")))
+        self.messages.replace(["中文", "第二行"])
+        self.messages.export_txt(path)
+        self.assertEqual(path.read_bytes(), ("中文" + os.linesep + "第二行" + os.linesep).encode("utf-8-sig"))
+        self.messages.replace([])
+        self.messages.export_txt(path)
+        self.assertEqual(path.read_bytes(), "".encode("utf-8-sig"))
 
     def test_layout_cache_invalidates_on_text_width_and_font(self):
         delegate = self.window.management.list_widget.itemDelegate()

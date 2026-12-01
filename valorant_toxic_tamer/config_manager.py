@@ -1,6 +1,7 @@
 """Validated, atomic local storage. Invalid files are never overwritten."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -28,21 +29,27 @@ def data_directory() -> Path:
     return Path(__file__).resolve().parents[1] / "data"
 
 
-def atomic_json(path: Path, value) -> None:
+@contextmanager
+def atomic_text_writer(path: Path, encoding: str):
     path.parent.mkdir(parents=True, exist_ok=True)
     name = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+        with tempfile.NamedTemporaryFile(mode="w", encoding=encoding, dir=path.parent,
                                          suffix=".tmp", delete=False) as stream:
             name = stream.name
-            json.dump(value, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
+            yield stream
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(name, path)
     finally:
         if name and os.path.exists(name):
             os.unlink(name)
+
+
+def atomic_json(path: Path, value) -> None:
+    with atomic_text_writer(path, "utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
 
 
 def load_json(path: Path, default, validate):
