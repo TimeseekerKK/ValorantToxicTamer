@@ -28,6 +28,7 @@ class ManagementPage(QWidget):
         self._render_revision = -1
         self._category_signature = None
         self._items_by_key = {}
+        self._visible_count = 0
         self._suspended_state = None
         columns = QHBoxLayout(self)
         columns.setContentsMargins(0, 8, 0, 0)
@@ -528,8 +529,9 @@ class ManagementPage(QWidget):
                 self.list_widget.insertItem(second, left)
                 self._set_message_item(right, first)
                 self._set_message_item(left, second)
-            elif kind == "metadata":
-                for index in range(self.host.messages.count):
+            elif kind in ("metadata", "move_category"):
+                category_rows = changed if kind == "move_category" else range(self.host.messages.count)
+                for index in category_rows:
                     self._set_message_category(self.list_widget.item(index), index)
             else:
                 self.list_widget.clear()
@@ -555,7 +557,9 @@ class ManagementPage(QWidget):
                     self.list_widget.clearSelection()
                     for item in surviving:
                         item.setSelected(True)
-            if kind == "edit" and not self.search.text().strip():
+            if kind == "move_category" and not self.search_timer.isActive():
+                self._filter_rows(changed)
+            elif kind == "edit" and not self.search.text().strip():
                 self.update_actions()
             else:
                 self.filter_messages()
@@ -567,7 +571,8 @@ class ManagementPage(QWidget):
                     item.setSelected(True)
                 if current_key is None:
                     self.list_widget.setCurrentRow(-1)
-            self.list_widget.doItemsLayout()
+            if kind != "move_category" or self.view_category.currentData() != ALL_CATEGORY:
+                self.list_widget.doItemsLayout()
             anchor = self._items_by_key.get(anchor_key)
             if anchor is not None and not anchor.isHidden():
                 self.list_widget.scrollToItem(anchor, QListWidget.ScrollHint.PositionAtTop)
@@ -594,29 +599,42 @@ class ManagementPage(QWidget):
         self.search_timer.stop()
         if self._suspended_state is not None:
             return
+        self._filter_rows()
+
+    def _filter_rows(self, changed=None):
+        messages = self.host.messages
         query = self.search.text().strip().casefold()
         cid = self.view_category.currentData() or ALL_CATEGORY
         self.list_widget.itemDelegate().set_show_categories(cid == ALL_CATEGORY)
-        category_rows = set(self.host.messages.rows_for(cid))
-        visible = []
+        rows = range(messages.count) if changed is None else changed
+        visible = 0 if changed is None else self._visible_count
         self.list_widget.setUpdatesEnabled(False)
         try:
-            for row, (_, text) in enumerate(self.host.messages.iter_messages()):
-                matches = row in category_rows and (not query or query in text.casefold())
-                self.list_widget.item(row).setHidden(not matches)
-                if matches:
-                    visible.append(row)
-            current = self.list_widget.currentRow()
-            if current not in visible:
+            for row in rows:
+                item = self.list_widget.item(row)
+                matches = ((cid == ALL_CATEGORY or messages.category_for(row) == cid)
+                           and (not query or query in messages.text_at(row).casefold()))
+                was_visible = not item.isHidden()
+                if matches != was_visible:
+                    item.setHidden(not matches)
+                visible += matches
+                if changed is not None:
+                    visible -= was_visible
+            self._visible_count = visible
+            current = self.list_widget.currentItem()
+            if current is None or current.isHidden():
                 selected = self.selected_rows()
                 if selected:
                     self.list_widget.setCurrentItem(self.list_widget.item(selected[0]), QItemSelectionModel.SelectionFlag.NoUpdate)
                 else:
-                    self.list_widget.setCurrentRow(visible[0] if visible else -1)
+                    first = -1
+                    if visible:
+                        first = next(row for row in messages.rows_for(cid) if not self.list_widget.item(row).isHidden())
+                    self.list_widget.setCurrentRow(first)
         finally:
             self.list_widget.setUpdatesEnabled(True)
-        count = len(category_rows)
-        self.count_label.setText(f"{len(visible)} / {count} 条" if query else f"{count} 条")
+        count = messages.category_count(cid)
+        self.count_label.setText(f"{visible} / {count} 条" if query else f"{count} 条")
         if query and not visible:
             scope = self.host.messages.category_name(cid)
             self.no_matches.setText(f"在「{scope}」中找不到匹配消息。")
@@ -730,8 +748,8 @@ class ManagementPage(QWidget):
             self.import_worker = ImportWorker(Path(path), tuple(self.host.messages.messages), self)
             self.import_worker.finished.connect(self._import_prepared)
             self.host.result_label.setText("正在读取并检查导入文件…")
-            self.update_actions()
             self.import_worker.start()
+            self.update_actions()
 
     def cancel_import(self):
         if self.import_worker is not None:
@@ -744,6 +762,7 @@ class ManagementPage(QWidget):
         worker = self.import_worker
         if worker is None:
             return
+        self.cancel_import_button.hide()
         try:
             if self.host.closing:
                 return
@@ -789,13 +808,24 @@ class ManagementPage(QWidget):
         else:
             self.host.result_label.setText("已取消导入，现有消息未更改。")
 
+    def _export_destination(self, path):
+        destination = Path(path)
+        resolved = destination.resolve()
+        data_files = [self.host.messages.path, self.host.config.path, self.host.updater.preferences_path]
+        if self.host.wheel_settings is not None:
+            data_files.append(self.host.wheel_settings.path)
+        if any(resolved == file.resolve() for file in data_files):
+            raise ValueError("请选择其他文件名，避免覆盖程序的本地数据文件。")
+        return destination
+
     def export_txt(self):
         path, _ = QFileDialog.getSaveFileName(self, "导出 TXT", "messages.txt", "文本文件 (*.txt)")
         if path:
             try:
-                self.host.messages.export_txt(Path(path), self.view_category.currentData() or ALL_CATEGORY)
+                destination = self._export_destination(path)
+                self.host.messages.export_txt(destination, self.view_category.currentData() or ALL_CATEGORY)
                 self.host.result_label.setText(f"已导出到 {path}")
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 self.host.error(exc)
 
     def export_backup(self):
@@ -805,11 +835,7 @@ class ManagementPage(QWidget):
         if not path or self.host.closing:
             return
         try:
-            destination = Path(path)
-            resolved = destination.resolve()
-            data_files = (self.host.messages.path, self.host.config.path, self.host.updater.preferences_path)
-            if any(resolved == file.resolve() for file in data_files):
-                raise ValueError("请选择其他文件名，避免覆盖程序的本地数据文件。")
+            destination = self._export_destination(path)
             self.host.messages.export_backup(destination)
             self.host.result_label.setText(f"消息库已备份到 {destination}")
         except (OSError, ValueError, RuntimeError) as exc:

@@ -16,6 +16,7 @@ from valorant_toxic_tamer.diagnostics import configure_logging
 from valorant_toxic_tamer.message_manager import MessageManager, ALL_CATEGORY, validate_library
 from valorant_toxic_tamer.sender import Sender
 from valorant_toxic_tamer.ui import MainWindow
+from valorant_toxic_tamer.wheel_settings import WheelSettings
 
 
 class IncrementalTests(unittest.TestCase):
@@ -77,6 +78,40 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(self.messages._positions, positions)
         self.assertEqual(MessageManager(self.messages.path).selected_categories, [cid])
 
+    def test_moving_one_of_20000_rows_updates_one_category(self):
+        page = self.window.management
+        category = self.messages.create_category("目标")
+        self.messages.replace([f"消息 {i}" for i in range(20000)])
+        page.reload_messages()
+        page.list_widget.setCurrentRow(10000)
+        with patch.object(page, "_set_message_category", wraps=page._set_message_category) as update, patch.object(
+                self.messages, "category_for", wraps=self.messages.category_for) as lookup:
+            page.assign_category(category)
+            update.assert_called_once_with(page.list_widget.item(10000), 10000)
+            self.assertLess(lookup.call_count, 10)
+        self.assertEqual(page.selected_rows(), [10000])
+        self.assertEqual(self.messages.rows_for(category), [10000])
+
+    def test_filtered_move_updates_count_and_selects_remaining_match(self):
+        page = self.window.management
+        source = self.messages.category_for(0)
+        target = self.messages.create_category("目标")
+        page.reload_messages()
+        page.view_category.setCurrentIndex(page.view_category.findData(source))
+        page.search.setText("消息 01")
+        page.filter_messages()
+        page.list_widget.setCurrentRow(10)
+        page.list_widget.item(11).setSelected(True)
+        page.assign_category(target)
+        self.assertEqual(page.count_label.text(), "8 / 118 条")
+        self.assertEqual(page.selected_rows(), [12])
+        self.assertTrue(page.list_widget.item(10).isHidden())
+        self.assertTrue(page.list_widget.item(11).isHidden())
+        page.search.setText("消息 119")  # Move before the debounce timer fires.
+        page.assign_category(target)
+        self.assertEqual(page.selected_rows(), [119])
+        self.assertEqual(page.count_label.text(), "1 / 117 条")
+
     def test_failed_edits_never_mutate_shared_entries_or_progress(self):
         cid = self.messages.create_category("类别")
         self.messages.advance()
@@ -126,6 +161,36 @@ class IncrementalTests(unittest.TestCase):
         self.assertIs(widget.item(28), retained)
         self.assertEqual(retained.text(), "29   消息 030")
         self.assertEqual(MessageManager(self.messages.path).messages, self.messages.messages)
+
+    def test_exports_reject_each_live_data_file(self):
+        page = self.window.management
+        wheel = WheelSettings(self.messages.path.with_name("category-wheel.json"))
+        wheel.save(False, [])
+        self.window.wheel_settings = wheel
+        for path in (self.messages.path, self.config.path, self.window.updater.preferences_path, wheel.path):
+            before = path.read_bytes()
+            for export in (page.export_txt, page.export_backup):
+                with self.subTest(path=path, action=export.__name__), patch(
+                        "valorant_toxic_tamer.ui_management.QFileDialog.getSaveFileName", return_value=(str(path), "")):
+                    self.window.error.reset_mock()
+                    export()
+                    self.window.error.assert_called_once()
+                    self.assertEqual(path.read_bytes(), before)
+
+    def test_txt_export_replaces_only_after_success(self):
+        path = self.messages.path.with_name("export.txt")
+        path.write_bytes(b"previous export")
+        with patch("valorant_toxic_tamer.config_manager.os.replace", side_effect=OSError("locked")):
+            with self.assertRaises(OSError):
+                self.messages.export_txt(path)
+        self.assertEqual(path.read_bytes(), b"previous export")
+        self.assertFalse(list(path.parent.glob("*.tmp")))
+        self.messages.replace(["中文", "第二行"])
+        self.messages.export_txt(path)
+        self.assertEqual(path.read_bytes(), ("中文" + os.linesep + "第二行" + os.linesep).encode("utf-8-sig"))
+        self.messages.replace([])
+        self.messages.export_txt(path)
+        self.assertEqual(path.read_bytes(), "".encode("utf-8-sig"))
 
     def test_layout_cache_invalidates_on_text_width_and_font(self):
         delegate = self.window.management.list_widget.itemDelegate()

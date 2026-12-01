@@ -7,7 +7,7 @@ import unicodedata
 from uuid import uuid4
 from bisect import bisect_left
 
-from .config_manager import atomic_json, load_json
+from .config_manager import atomic_json, atomic_text_writer, load_json
 
 MAX_IMPORT_BYTES = 8 * 1024 * 1024
 MAX_IMPORT_LINES = 20000
@@ -437,7 +437,7 @@ class MessageManager:
         for row in rows:
             affected.add(entries[row]["category"])
             entries[row] = {**entries[row], "category": category}
-        return self._edit_entries(entries, affected, change=("metadata", ()))
+        return self._edit_entries(entries, affected, change=("move_category", tuple(rows)))
 
     def swap(self, row, target):
         entries = self._library["messages"].copy()
@@ -480,5 +480,8 @@ class MessageManager:
         return backup_path
 
     def export_txt(self, path: Path, category=ALL_CATEGORY):
-        messages = [self._messages[row] for row in self.rows_for(category)]
-        path.write_text("\n".join(messages) + ("\n" if messages else ""), encoding="utf-8-sig")
+        rows = self.rows_for(category)
+        with atomic_text_writer(path, "utf-8-sig") as stream:
+            stream.write("")  # Emit the BOM even for an empty category.
+            for row in rows:
+                stream.write(self._messages[row] + "\n")

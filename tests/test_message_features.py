@@ -1,6 +1,8 @@
 """Search/import contracts; temporary data, no game input or networking."""
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -216,6 +218,27 @@ class MessageFeatureTests(unittest.TestCase):
     def _import(self):
         with patch("valorant_toxic_tamer.ui_management.QFileDialog.getOpenFileName", return_value=(str(self.source), "")):
             self.window.management.import_txt()
+
+    def test_cancel_button_stops_slow_reader_before_preview(self):
+        self.window.show()
+        self.messages.advance()
+        before = self.messages.path.read_bytes()
+        page = self.window.management
+        with patch("valorant_toxic_tamer.import_process.worker_command", return_value=[
+                sys.executable, "-B", "-c", "import time; time.sleep(30)"]), patch(
+                "valorant_toxic_tamer.import_process.subprocess.Popen", wraps=subprocess.Popen) as spawn, patch.object(
+                ImportDialog, "exec") as preview:
+            self._import()
+            self.wait_until(lambda: spawn.called)
+            self.assertTrue(page.cancel_import_button.isVisible())
+            self.assertTrue(page.cancel_import_button.isEnabled())
+            page.cancel_import_button.click()
+            self.assertFalse(page.cancel_import_button.isEnabled())
+            self.wait_until(lambda: page.import_worker is None)
+            self.assertFalse(page.cancel_import_button.isVisible())
+            preview.assert_not_called()
+        self.assertEqual(self.messages.path.read_bytes(), before)
+        self.assertEqual(self.messages.index, 1)
 
     def test_cancel_preview_preserves_file_and_progress(self):
         self.source.write_text("新消息", encoding="utf-8")

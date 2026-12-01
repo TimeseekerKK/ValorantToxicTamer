@@ -37,6 +37,58 @@ def process_memory():
             "private_commit_MiB": round(counters.PrivateUsage / 2**20, 3)}
 
 
+def measure_import(app, window, source, sample):
+    from PySide6.QtCore import QTimer
+    from . import ui_management
+    from .ui_import import ImportDialog
+
+    page = window.management
+    before = window.messages.count
+    errors = []
+    confirmed = None
+    original_chooser = ui_management.QFileDialog
+    original_error = window.error
+
+    class ProbeFileDialog:
+        @staticmethod
+        def getOpenFileName(*args):
+            return str(source), ""
+
+    def confirm_preview():
+        nonlocal confirmed
+        dialog = app.activeModalWidget()
+        if isinstance(dialog, ImportDialog):
+            timer.stop()
+            sample("import_preview_1000", started)
+            dialog.skip_duplicates.setChecked(True)
+            confirmed = time.perf_counter()
+            dialog.confirm.click()
+
+    # Supply the selected filename and click the real modal preview. The
+    # worker, subprocess, edit lock, persistence and list refresh run normally.
+    timer = QTimer()
+    timer.timeout.connect(confirm_preview)
+    ui_management.QFileDialog = ProbeFileDialog
+    window.error = errors.append
+    try:
+        timer.start(5)
+        started = time.perf_counter()
+        page.import_txt()
+        deadline = time.monotonic() + 40
+        while page.import_worker is not None and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.001)
+        app.processEvents()
+        if (errors or confirmed is None or window.messages.count != before + 1000
+                or page.list_widget.count() != window.messages.count or not page.import_button.isEnabled()):
+            raise RuntimeError(f"Import performance probe failed: {errors}")
+        sample("import_confirm_1000", confirmed)
+    finally:
+        timer.stop()
+        ui_management.QFileDialog = original_chooser
+        window.error = original_error
+
+
 def run(report_path, started):
     from PySide6.QtCore import qVersion, Qt
     from PySide6.QtWidgets import QApplication
@@ -66,7 +118,7 @@ def run(report_path, started):
             if font.exists():
                 QFontDatabase.addApplicationFont(str(font))
     application.Hotkeys = ProbeHotkeys
-    result = {"schema": 1, "version": VERSION, "python": sys.version.split()[0],
+    result = {"schema": 2, "version": VERSION, "python": sys.version.split()[0],
               "qt": qVersion(), "platform": app.platformName(),
               "mode": "isolated-no-hotkeys-no-network", "frozen": bool(getattr(sys, "frozen", False)),
               "message_count": 5000, "metrics": {}, "samples": []}
@@ -113,13 +165,10 @@ def run(report_path, started):
             source = Path(directory) / "import.txt"
             source.write_text("\n".join(f"导入消息 {i}" for i in range(1000)), encoding="utf-8")
             began = time.perf_counter()
-            preview = prepare_txt_import(source, controller.messages.messages)
+            prepare_txt_import(source, controller.messages.messages)
             sample("prepare_import_1000", began)
-            began = time.perf_counter()
-            controller.messages.replace(controller.messages.messages + list(preview.unique_messages))
-            window.reload_messages()
-            app.processEvents()
-            sample("apply_import_1000", began)
+            measure_import(app, window, source, sample)
+            destination = controller.messages.create_category("性能检查类别")
             # The same public operations can probe both the reference commit
             # and the candidate with an identical harness and temporary data.
             for count in (5000, 20000):
@@ -141,6 +190,13 @@ def run(report_path, started):
                 window.reload_messages(0)
                 app.processEvents()
                 sample(f"long_edit_{count}", began)
+                management.list_widget.setCurrentRow(count // 2)
+                began = time.perf_counter()
+                management.assign_category(destination)
+                app.processEvents()
+                if controller.messages.rows_for(destination) != [count // 2]:
+                    raise RuntimeError("Category move performance probe failed")
+                sample(f"move_category_{count}", began)
             window.information = lambda *args: None
             errors = []
             window.error = errors.append
