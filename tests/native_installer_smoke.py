@@ -1,4 +1,5 @@
 """Real installer lifecycle using an isolated AppId and disposable data only."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -22,8 +23,10 @@ class NativeInstallerSmoke(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix="安装验证 test '&$ ", dir=ROOT / "artifacts")
         cls.root = Path(cls.temp.name).resolve()
         compiler = Path(os.environ.get("INNO_SETUP_COMPILER", ROOT / ".tools/InnoSetup6/ISCC.exe"))
-        exe = ROOT / f"dist/ValorantToxicTamer-v{VERSION}.exe"
+        bundle = ROOT / "build/installer-dist/ValorantToxicTamer"
+        exe = bundle / "ValorantToxicTamer.exe"
         result = subprocess.run([str(compiler), f"/DAppVersion={VERSION}", f"/DAppExe={exe}",
+            f"/DAppRuntime={bundle / '_internal'}",
             f"/DAppGuid={TEST_GUID}", "/DAppTitle=ValorantToxicTamer 安装验证", "/DTestBuild=1",
             f"/O{cls.root}", str(ROOT / "installer/ValorantToxicTamer.iss")],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
@@ -54,6 +57,11 @@ class NativeInstallerSmoke(unittest.TestCase):
         install = parent / "ValorantToxicTamer"
         self.install(parent)
         self.assertTrue((install / "ValorantToxicTamer.exe").is_file())
+        self.assertTrue((install / "_internal/PySide6/Qt6Widgets.dll").is_file())
+        report = self.root / "installed-performance.json"
+        subprocess.run([str(install / "ValorantToxicTamer.exe"), "--performance-check", str(report)],
+                       env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, check=True, timeout=180)
+        self.assertTrue(json.loads(report.read_text(encoding="utf-8"))["passed"])
         self.assertTrue((install / "licenses/InnoSetupChineseSimplified.txt").is_file())
         self.assertFalse((install / "ValorantToxicTamer").exists())
         data = install / "data"
@@ -67,6 +75,7 @@ class NativeInstallerSmoke(unittest.TestCase):
         self.run_exe(install / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/KEEPDATA=1")
         self.wait_until(lambda: not list(install.glob('unins*.exe')))
         self.assertFalse((install / "ValorantToxicTamer.exe").exists())
+        self.assertFalse((install / "_internal").exists())
         self.assertEqual((data / "messages.json").read_bytes(), payload)
         self.install(install)
         outside = self.root / "outside"

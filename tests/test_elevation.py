@@ -62,13 +62,12 @@ class ElevationTests(unittest.TestCase):
         self.assertEqual(self.message.call_count, 4)
 
     def test_application_stops_before_qt_when_handoff_or_denied(self):
-        from valorant_toxic_tamer import app
+        from valorant_toxic_tamer import entrypoint
         for status in (0, 1):
             with patch.object(sys, "argv", ["main.py"]), \
                     patch.object(elevation, "ensure_administrator", return_value=status), \
-                    patch.object(app, "QApplication") as qt:
-                self.assertEqual(app.main(), status)
-                qt.assert_not_called()
+                    patch.dict(sys.modules, {"valorant_toxic_tamer.app": None}):
+                self.assertEqual(entrypoint.main(), status)
 
     def test_non_windows_does_not_request_uac(self):
         with patch.object(sys, "platform", "linux"):
