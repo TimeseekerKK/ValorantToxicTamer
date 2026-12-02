@@ -111,6 +111,28 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(page.selected_rows(), [10000])
         self.assertEqual(self.messages.rows_for(category), [10000])
 
+    def test_long_edit_after_scope_and_same_height_edit_reuses_other_heights(self):
+        page = self.window.management
+        widget = page.list_widget
+        delegate = widget.itemDelegate()
+        widget.doItemsLayout()
+        short_height = widget.visualItemRect(widget.item(0)).height()
+        page.send_categories.item(0).setCheckState(Qt.CheckState.Unchecked)
+        page.change(lambda: self.messages.edit_message(60, "消息 060A"), 60)
+        self.app.processEvents()
+        for text in ("注意配合，等待队友。" * 80, "短消息"):
+            with self.subTest(text=text[:4]), patch.object(delegate, "measure_text",
+                    wraps=delegate.measure_text) as measured:
+                page.change(lambda: self.messages.edit_message(0, text), 0)
+                self.app.processEvents()
+                self.assertLess(measured.call_count, 10)
+                height = widget.visualItemRect(widget.item(0)).height()
+                if text == "短消息":
+                    self.assertEqual(height, short_height)
+                else:
+                    self.assertGreater(height, short_height)
+                self.assertEqual(widget.visualItemRect(widget.item(1)).height(), short_height)
+
     def test_filtered_move_updates_count_and_selects_remaining_match(self):
         page = self.window.management
         source = self.messages.category_for(0)

@@ -379,7 +379,7 @@ class ManagementPage(QWidget):
         except (OSError, ValueError) as exc:
             self.host.error(exc)
         if rendered:
-            self._render_revision = self.host.messages.revision
+            self._mark_messages_rendered()
         self.sync_categories()
         self.host.refresh_status()
 
@@ -494,6 +494,14 @@ class ManagementPage(QWidget):
             self._suspended_state = None
             self.reload_messages(view_state=state)
 
+    def _mark_messages_rendered(self):
+        messages = self.host.messages
+        if self._render_revision != messages.revision:
+            # Record every edit even when its height did not require a layout.
+            change = messages.last_change if self._render_revision + 1 == messages.revision else ("reset", ())
+            self.list_widget.itemDelegate().invalidate_row_heights(*change)
+            self._render_revision = messages.revision
+
     def reload_messages(self, row=None, *, view_state=None):
         if self._suspended_state is not None:
             return  # The message library remains authoritative while hidden.
@@ -552,7 +560,9 @@ class ManagementPage(QWidget):
                     self._set_message_item(item, index)
                     self.list_widget.addItem(item)
                     self._items_by_key[self.host.messages.key_at(index)] = item
-            self._render_revision = self.host.messages.revision
+            self._mark_messages_rendered()
+            if kind == "edit" and needs_layout:
+                self.list_widget.scheduleDelayedItemsLayout()
             target = self._items_by_key.get(current_key)
             surviving = [self._items_by_key[key] for key in selected_keys if key in self._items_by_key]
             if target is None and surviving:
@@ -580,7 +590,7 @@ class ManagementPage(QWidget):
                     item.setSelected(True)
                 if current_key is None:
                     self.list_widget.setCurrentRow(-1)
-            if restoring:
+            if restoring or (kind == "edit" and needs_layout):
                 self.list_widget.executeDelayedItemsLayout()
             elif needs_layout:
                 self.list_widget.doItemsLayout()

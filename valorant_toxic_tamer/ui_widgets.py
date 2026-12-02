@@ -65,7 +65,6 @@ class MessageDelegate(QStyledItemDelegate):
         self._sizes = OrderedDict()
         self._show_categories = False
         self._row_heights = OrderedDict()
-        self._height_revision = -1
         self._active_heights = None
 
     def set_show_categories(self, show):
@@ -104,6 +103,14 @@ class MessageDelegate(QStyledItemDelegate):
                 return size
         return self.size_for_text(index.data(Qt.ItemDataRole.UserRole) or "")
 
+    def invalidate_row_heights(self, kind, changed):
+        if kind == "edit":
+            for heights, _ in self._row_heights.values():
+                for row in changed:
+                    heights[row] = 0
+        elif kind not in ("metadata", "move_category"):
+            self._row_heights.clear()
+
     def layout_heights(self):
         widget = self.page.list_widget
         messages = self.page.host.messages
@@ -113,15 +120,6 @@ class MessageDelegate(QStyledItemDelegate):
             return None
         viewport = widget.viewport()
         width = viewport.width()
-        if self._height_revision != messages.revision:
-            kind, changed = messages.last_change
-            if self._height_revision + 1 == messages.revision and kind == "edit":
-                for heights, _ in self._row_heights.values():
-                    for row in changed:
-                        heights[row] = 0
-            else:
-                self._row_heights.clear()
-            self._height_revision = messages.revision
         reserved = sum(self.column_widths()) + 40
         key = (count, width, widget.font().key(), widget.logicalDpiY(), widget.logicalDpiX(), reserved)
         if key not in self._row_heights:
