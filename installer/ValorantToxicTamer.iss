@@ -4,6 +4,9 @@
 #ifndef AppExe
   #error AppExe is required
 #endif
+#ifndef AppRuntime
+  #error AppRuntime is required
+#endif
 #ifndef AppGuid
   #define AppGuid "ED640D97-5583-4823-94E9-049D7CB27CA8"
 #endif
@@ -45,6 +48,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; DestName: "ValorantToxicTamer.exe"; Flags: ignoreversion
+Source: "{#AppRuntime}\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "ChineseSimplified.LICENSE"; DestDir: "{app}\licenses"; DestName: "InnoSetupChineseSimplified.txt"; Flags: ignoreversion
 
 [Icons]

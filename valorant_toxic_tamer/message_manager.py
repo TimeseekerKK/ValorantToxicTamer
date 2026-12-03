@@ -13,7 +13,6 @@ MAX_IMPORT_BYTES = 8 * 1024 * 1024
 MAX_IMPORT_LINES = 20000
 ALL_CATEGORY = "all"
 UNCATEGORIZED = "uncategorized"
-CATEGORY_MODES = {"sequential": "逐类循环", "alternating": "交替循环"}
 
 
 def validate_category_name(name):
@@ -144,9 +143,7 @@ class MessageManager:
         self._legacy = isinstance(value, list)
         value = upgrade_library(value)
         self._library = value
-        self.mode = "sequential"
         self._positions = {}
-        self._active_category = None
         self._wheel_categories = ()
         self._wheel_index = 0
         self._keys = list(range(len(value["messages"])))
@@ -207,15 +204,11 @@ class MessageManager:
         return deepcopy(self._library["categories"])
 
     @property
-    def selected_categories(self):
-        return self._library["selected_categories"].copy()
-
-    @property
     def wheel_categories(self):
         return self._wheel_categories
 
     def select_wheel_categories(self, categories):
-        """Apply a session-only single or alternating selection. Empty restores the saved cycle."""
+        """Apply a session-only single or alternating selection. Empty selects all messages."""
         categories = tuple(categories)
         if (any(not isinstance(cid, str) or cid == ALL_CATEGORY or not self._rows.get(cid)
                 for cid in categories)
@@ -243,9 +236,7 @@ class MessageManager:
             if any(not self._rows.get(cid) for cid in self._wheel_categories):
                 return None
             return self._wheel_categories[self._wheel_index]
-        candidates = [cid for cid in self._library["selected_categories"] if self._rows[cid]]
-        return (self._active_category if self._active_category in candidates
-                else candidates[0] if candidates else None)
+        return ALL_CATEGORY if self._rows[ALL_CATEGORY] else None
 
     @property
     def position(self):
@@ -285,21 +276,8 @@ class MessageManager:
         self._positions[cid] = (self._positions[cid] + 1) % len(self._rows[cid])
         if self._wheel_categories:
             self._wheel_index = (self._wheel_index + 1) % len(self._wheel_categories)
-            return
-        candidates = [c for c in self.selected_categories if self._rows[c]]
-        if self.mode == "alternating" or self._positions[cid] == 0:
-            self._active_category = candidates[(candidates.index(cid) + 1) % len(candidates)]
-        else:
-            self._active_category = cid
 
-    def set_mode(self, mode):
-        if mode not in CATEGORY_MODES:
-            raise ValueError("多类别发送方式无效")
-        if mode != self.mode:
-            self.mode = mode
-            self._active_category = None
-
-    def _commit(self, library, reset=(), *, selection_changed=False, rebuild=True,
+    def _commit(self, library, reset=(), *, rebuild=True,
                 keys=None, change=("reset", ()), backup_path=None):
         # Public operations validate their changed values before constructing a
         # copy-on-write candidate. Full validation remains mandatory on load.
@@ -330,8 +308,6 @@ class MessageManager:
         self.last_change = change
         for cid in reset:
             self._positions[cid] = 0
-        if selection_changed:
-            self._active_category = None
         if rebuild:
             self._rebuild()
         else:
@@ -343,16 +319,6 @@ class MessageManager:
                 self._rows.setdefault(cid, [])
                 self._positions.setdefault(cid, 0)
         return True
-
-    def select_categories(self, categories):
-        categories = list(categories)
-        if (any(not isinstance(cid, str) for cid in categories)
-                or len(categories) != len(set(categories))
-                or any(cid not in self._rows for cid in categories)
-                or (ALL_CATEGORY in categories and len(categories) != 1)):
-            raise ValueError("发送类别无效；全部消息不能与其他类别同时选择")
-        library = {**self._library, "selected_categories": categories}
-        return self._commit(library, selection_changed=True, rebuild=False, change=("metadata", ()))
 
     def _category_name(self, name, excluding=None):
         name = name.strip()
@@ -386,8 +352,9 @@ class MessageManager:
         library["categories"] = [c for c in library["categories"] if c["id"] != cid]
         library["messages"] = [{**entry, "category": UNCATEGORIZED} if entry["category"] == cid else entry
                                for entry in self._library["messages"]]
-        library["selected_categories"] = [c for c in self.selected_categories if c != cid]
-        return self._commit(library, (UNCATEGORIZED,), selection_changed=True, change=("metadata", ()))
+        # Keep older readers able to open version 2 libraries and backups.
+        library["selected_categories"] = [c for c in library["selected_categories"] if c != cid]
+        return self._commit(library, (UNCATEGORIZED,), change=("metadata", ()))
 
     def _edit_entries(self, entries, affected, *, keys=None, change=("reset", ())):
         library = {**self._library, "messages": entries}
@@ -475,7 +442,7 @@ class MessageManager:
         library = deepcopy(library)
         next_key = self._next_key + len(library["messages"])
         keys = list(range(self._next_key, next_key))
-        self._commit(library, self._rows, selection_changed=True, keys=keys, backup_path=backup_path)
+        self._commit(library, self._rows, keys=keys, backup_path=backup_path)
         self._next_key = next_key
         return backup_path
 

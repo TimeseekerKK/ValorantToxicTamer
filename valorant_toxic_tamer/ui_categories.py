@@ -152,7 +152,7 @@ class CategoryManagerDialog(QDialog):
         dialog = QMessageBox(self)
         dialog.setWindowTitle("删除类别")
         dialog.setText(f"确定删除类别“{self.host.messages.category_name(cid)}”？")
-        dialog.setInformativeText("其中的消息会移到“未分类”，不会删除消息。该类别将退出发送范围。")
+        dialog.setInformativeText("其中的消息会移到“未分类”，并保留在消息列表中。")
         dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         dialog.button(QMessageBox.StandardButton.Yes).setText("删除类别")
         dialog.button(QMessageBox.StandardButton.No).setText("取消")

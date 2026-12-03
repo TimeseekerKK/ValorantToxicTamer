@@ -33,9 +33,9 @@ class Sender:
             message = self.messages.current
             if not message:
                 if self.messages.wheel_categories:
-                    self.notify("已忽略：轮盘选中的类别已清空或删除，请重新选择或恢复循环。")
+                    self.notify("已忽略：轮盘选中的类别已清空或删除，请重新选择类别或切换到全部消息。")
                 else:
-                    self.notify("当前发送范围没有消息，请勾选类别或添加消息。")
+                    self.notify("当前没有消息，请先添加或导入消息。")
                 return False
             target = self.api.target()
             if not target:

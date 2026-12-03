@@ -12,7 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QScrollArea, QStyleOptionViewItem
 
 from valorant_toxic_tamer.config_manager import ConfigManager
-from valorant_toxic_tamer.message_manager import MessageManager
+from valorant_toxic_tamer.message_manager import MessageManager, UNCATEGORIZED
 from valorant_toxic_tamer.sender import Sender
 from valorant_toxic_tamer.ui import MainWindow
 from valorant_toxic_tamer.ui_theme import MessageDialog, style_message_box
@@ -57,10 +57,11 @@ class DesignUITests(unittest.TestCase):
         self.assertEqual(self.window.management.next_index, 1)
         self.assertEqual(self.window.management.next_label.text(), "第二条")
 
-    def test_pause_retains_range_progress_and_blocks_both_hotkeys(self):
+    def test_pause_preserves_wheel_selection_and_progress(self):
+        self.messages.select_wheel_categories([UNCATEGORIZED])
         self.messages.advance()
         before = self.messages.path.read_bytes()
-        selected = self.messages.selected_categories
+        selected = self.messages.wheel_categories
         self.sender.api.reset_mock()
         self.window.management.pause_button.click()
         self.assertTrue(self.sender.paused)
@@ -68,7 +69,7 @@ class DesignUITests(unittest.TestCase):
             self.assertFalse(self.sender.trigger(channel))
         self.sender.api.target.assert_not_called()
         self.assertEqual(self.messages.index, 1)
-        self.assertEqual(self.messages.selected_categories, selected)
+        self.assertEqual(self.messages.wheel_categories, selected)
         self.assertEqual(self.messages.path.read_bytes(), before)
         self.assertIn("已暂停", self.window.management.state_label.text())
         self.window.management.pause_button.click()
@@ -207,7 +208,7 @@ class DesignUITests(unittest.TestCase):
         self.assertEqual(self.window.management.message_stack.currentIndex(), 1)
         self.assertEqual(self.window.management.count_label.text(), "0 条")
         self.assertEqual(self.window.management.next_label.text(), "暂无消息")
-        self.assertIn("范围为空", self.window.management.state_label.text())
+        self.assertIn("等待添加消息", self.window.management.state_label.text())
         self.assertIn("00", self.window.management.progress_label.text())
         self.assertFalse(self.window.management.clear_action.isEnabled())
         self.assertFalse(self.window.management.delete_button.isEnabled())

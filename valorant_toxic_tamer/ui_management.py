@@ -10,11 +10,11 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout,
     QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy,
     QStackedWidget, QStyle, QVBoxLayout, QWidget)
 
-from .message_manager import ALL_CATEGORY, UNCATEGORIZED, CATEGORY_MODES, deduplicate_messages
+from .message_manager import ALL_CATEGORY, UNCATEGORIZED, deduplicate_messages
 from .ui_categories import CategoryManagerDialog
 from .ui_import import ImportDialog, ImportWorker
 from .ui_theme import CutButton, CutComboBox, CutLineEdit, MessageDialog, Panel, style_message_box
-from .ui_widgets import (CategoryOrderDelegate, ElidingLabel, MessageDelegate, MessageList,
+from .ui_widgets import (ElidingLabel, MessageDelegate, MessageList,
                          WrappingLabel, action_button, label, separator)
 
 
@@ -47,6 +47,9 @@ class ManagementPage(QWidget):
         progress.addWidget(self.active_category_label, 1)
         progress.addWidget(self.progress_label)
         card.addLayout(progress)
+        self.send_mode = ElidingLabel("muted")
+        self.send_mode.hide()
+        card.addWidget(self.send_mode)
         card.addWidget(separator())
         self.next_label = WrappingLabel("暂无消息")
         self.next_label.setObjectName("preview")
@@ -74,50 +77,14 @@ class ManagementPage(QWidget):
         self.keys_label = label("快捷键注册中…", "muted")
         card.addWidget(self.keys_label)
         self.pause_button = self.button("暂停发送", self.toggle_pause)
-        self.pause_button.setToolTip("暂停两个频道的快捷发送，保留发送范围与进度；本次运行有效。")
+        self.pause_button.setToolTip("暂停两个频道的快捷发送，保留轮盘选择与进度；本次运行有效。")
         card.addWidget(self.pause_button)
-        category_panel = Panel()
-        category_layout = QVBoxLayout(category_panel)
-        category_layout.setContentsMargins(14, 12, 14, 12)
-        category_layout.setSpacing(6)
-        scope_header = QHBoxLayout()
-        self.send_scope_title = label("发送范围", "section")
-        scope_header.addWidget(self.send_scope_title)
-        scope_header.addStretch()
-        self.send_scope_label = label("", "muted")
-        scope_header.addWidget(self.send_scope_label)
-        category_layout.addLayout(scope_header)
-        self.send_categories = QListWidget()
-        self.send_categories.setItemDelegate(CategoryOrderDelegate(self.send_categories))
-        self.send_categories.setAccessibleName("发送范围：勾选参与发送的类别")
-        self.send_categories.setToolTip("勾选框内数字表示发送顺序，取消后自动补位；全部消息与其他类别互斥。取消所有勾选可暂停发送。")
-        self.send_categories.setUniformItemSizes(True)
-        self.send_categories.setStyleSheet("""
-            QListWidget::item { min-height: 26px; padding: 1px 3px; }
-            QListWidget::indicator { width: 26px; height: 24px; border: 1px solid #8595a5; }
-            QListWidget::indicator:unchecked { background: #121d27; }
-            QListWidget::indicator:checked { background: #38645f; }
-        """)
-        self.send_categories.itemChanged.connect(self.send_category_changed)
-        category_layout.addWidget(self.send_categories)
-        mode_row = QHBoxLayout()
-        self.send_mode_caption = label("发送方式")
-        mode_row.addWidget(self.send_mode_caption)
-        self.send_mode = ElidingLabel("muted")
-        mode_row.addWidget(self.send_mode, 1)
-        category_layout.addLayout(mode_row)
-        self.restore_cycle_button = self.button("恢复循环", self.restore_cycle)
-        self.restore_cycle_button.hide()
-        category_layout.addWidget(self.restore_cycle_button, alignment=Qt.AlignmentFlag.AlignRight)
-        sidebar = QWidget()
-        sidebar.setMinimumWidth(240)
-        sidebar.setMaximumWidth(300)
-        sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(0, 0, 0, 0)
-        sidebar_layout.setSpacing(10)
-        sidebar_layout.addWidget(category_panel)
-        sidebar_layout.addWidget(preview, 1)
-        columns.addWidget(sidebar, 3)
+        self.all_messages_button = self.button("切换到全部消息", self.use_all_messages)
+        self.all_messages_button.hide()
+        card.addWidget(self.all_messages_button)
+        preview.setMinimumWidth(240)
+        preview.setMaximumWidth(300)
+        columns.addWidget(preview, 3)
 
         workspace = Panel()
         manage_layout = QVBoxLayout(workspace)
@@ -140,7 +107,7 @@ class ManagementPage(QWidget):
         category_bar.setSpacing(8)
         category_bar.addWidget(label("列表筛选"))
         self.view_category = CutComboBox(wheel_changes=False)
-        self.view_category.setAccessibleName("按类别筛选消息，不改变发送范围")
+        self.view_category.setAccessibleName("按类别筛选消息列表")
         self.view_category.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.view_category.setMinimumWidth(136)
         self.view_category.setMaximumWidth(190)
@@ -150,7 +117,7 @@ class ManagementPage(QWidget):
         self.search = CutLineEdit()
         self.search.setAccessibleName("搜索消息")
         self.search.setPlaceholderText("搜索消息…")
-        self.search.setToolTip("仅筛选列表，不改变发送范围或顺序。")
+        self.search.setToolTip("仅筛选消息列表。")
         self.search.setMinimumWidth(90)
         self.search.setClearButtonEnabled(True)
         self.search_timer = QTimer(self)
@@ -256,7 +223,7 @@ class ManagementPage(QWidget):
         except ValueError as exc:
             self.host.error(exc)
             return
-        self.host.report("快捷发送已暂停，发送范围与进度保持不变。" if self.host.sender.paused
+        self.host.report("快捷发送已暂停，轮盘选择与进度已保留。" if self.host.sender.paused
                          else "快捷发送已继续 · 游戏前台使用快捷键")
 
     def begin_shutdown(self):
@@ -271,88 +238,40 @@ class ManagementPage(QWidget):
 
     def sync_categories(self):
         categories = [{"id": ALL_CATEGORY, "name": "全部消息"}] + self.host.messages.categories
-        selected = self.host.messages.selected_categories
         signature = tuple((c["id"], c["name"]) for c in categories)
-        structure_changed = signature != self._category_signature
-        if structure_changed:
-            current = self.view_category.currentData()
-            blocked = self.view_category.blockSignals(True)
-            try:
-                self.view_category.clear()
-                for category in categories:
-                    self.view_category.addItem(category["name"], category["id"])
-                self.view_category.setCurrentIndex(max(0, self.view_category.findData(current)))
-            finally:
-                self.view_category.blockSignals(blocked)
-            self.move_category_menu.clear()
-            for category in categories[1:]:
-                action = self.move_category_menu.addAction(category["name"].replace("&", "&&"))
-                action.setData(category["id"])
-        blocked = self.send_categories.blockSignals(True)
+        if signature == self._category_signature:
+            return
+        current = self.view_category.currentData()
+        blocked = self.view_category.blockSignals(True)
         try:
-            if structure_changed:
-                existing = {self.send_categories.item(row).data(Qt.ItemDataRole.UserRole):
-                            self.send_categories.item(row) for row in range(self.send_categories.count())}
-                wanted = {category["id"] for category in categories}
-                for row in reversed(range(self.send_categories.count())):
-                    if self.send_categories.item(row).data(Qt.ItemDataRole.UserRole) not in wanted:
-                        self.send_categories.takeItem(row)
-                for row, category in enumerate(categories):
-                    item = existing.get(category["id"])
-                    if item is None:
-                        item = QListWidgetItem()
-                        item.setData(Qt.ItemDataRole.UserRole, category["id"])
-                        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                        self.send_categories.insertItem(row, item)
-                    elif (current_row := self.send_categories.row(item)) != row:
-                        self.send_categories.insertItem(row, self.send_categories.takeItem(current_row))
-            orders = {cid: order for order, cid in enumerate(selected, 1)}
-            for row, category in enumerate(categories):
-                cid = category["id"]
-                order = orders.get(cid)
-                item = self.send_categories.item(row)
-                item.setText(f"{category['name']} ({self.host.messages.category_count(cid)})")
-                item.setData(CategoryOrderDelegate.ORDER_ROLE, order)
-                item.setData(Qt.ItemDataRole.AccessibleDescriptionRole,
-                             f"发送顺序 {order}" if order is not None else "未参与发送")
-                item.setToolTip(category["name"])
-                item.setCheckState(Qt.CheckState.Checked if cid in selected else Qt.CheckState.Unchecked)
+            self.view_category.clear()
+            for category in categories:
+                self.view_category.addItem(category["name"], category["id"])
+            self.view_category.setCurrentIndex(max(0, self.view_category.findData(current)))
         finally:
-            self.send_categories.blockSignals(blocked)
-        self.resize_category_list()
-        self.update_send_order()
+            self.view_category.blockSignals(blocked)
+        self.move_category_menu.clear()
+        for category in categories[1:]:
+            action = self.move_category_menu.addAction(category["name"].replace("&", "&&"))
+            action.setData(category["id"])
         self._category_signature = signature
-
-    def resize_category_list(self):
-        row_height = self.send_categories.sizeHintForRow(0)
-        self.send_categories.setFixedHeight(min(4, self.send_categories.count()) * row_height)
 
     def resize_progress(self):
         label = self.progress_label
         label.setFixedWidth(min(156, label.fontMetrics().horizontalAdvance(label.text()) + 2))
         label.update_height()
 
-    def update_send_order(self):
-        selected = self.host.messages.selected_categories
-        names = [self.host.messages.category_name(cid) for cid in selected]
-        order = " → ".join(names) if names else "未勾选类别，快捷发送已暂停"
-        summary = "已选全部" if selected == [ALL_CATEGORY] else f"已选 {len(selected)} 类"
-        self.send_scope_label.setText(summary)
-        self.send_scope_label.setToolTip(order)
-        self.send_scope_label.setAccessibleDescription(order)
+    def update_wheel_status(self):
         wheel = self.host.messages.wheel_categories
         if wheel:
             names_by_id = {category["id"]: category["name"] for category in self.host.messages.categories}
             labels = " → ".join(names_by_id.get(cid, "已删除类别") for cid in wheel)
             mode = "锁定" if len(wheel) == 1 else "交替"
             self.send_mode.set_full_text(f"{mode} · {labels}")
-        else:
-            self.send_mode.set_full_text(CATEGORY_MODES[self.host.messages.mode])
-        self.send_scope_title.setText("原发送范围" if wheel else "发送范围")
-        self.send_mode_caption.setVisible(not wheel)
-        self.restore_cycle_button.setVisible(bool(wheel))
+        self.send_mode.setVisible(bool(wheel))
+        self.all_messages_button.setVisible(bool(wheel))
 
-    def restore_cycle(self):
+    def use_all_messages(self):
         if not self.can_edit():
             return
         try:
@@ -360,28 +279,7 @@ class ManagementPage(QWidget):
         except ValueError as exc:
             self.host.error(exc)
         else:
-            self.host.report("已恢复原发送范围和循环方式。")
-
-    def send_category_changed(self, item):
-        rendered = self._render_revision == self.host.messages.revision
-        cid = item.data(Qt.ItemDataRole.UserRole)
-        selected = self.host.messages.selected_categories
-        checked = item.checkState() == Qt.CheckState.Checked
-        if checked and cid not in selected:
-            selected = ([ALL_CATEGORY] if cid == ALL_CATEGORY
-                        else [c for c in selected if c != ALL_CATEGORY] + [cid])
-        elif not checked and cid in selected:
-            selected.remove(cid)
-        try:
-            if self.import_worker is not None or self.host.closing:
-                raise ValueError("导入期间请稍后再修改发送类别")
-            self.host.sender.edit(lambda: self.host.messages.select_categories(selected))
-        except (OSError, ValueError) as exc:
-            self.host.error(exc)
-        if rendered:
-            self._render_revision = self.host.messages.revision
-        self.sync_categories()
-        self.host.refresh_status()
+            self.host.report("已切换到全部消息。")
 
     def manage_categories(self):
         with self.host.sender.lock:
@@ -431,7 +329,7 @@ class ManagementPage(QWidget):
         self.export_action.setEnabled(idle and bool(category_count))
         self.more_button.setEnabled(idle)
         self.pause_button.setEnabled(idle)
-        self.restore_cycle_button.setEnabled(idle)
+        self.all_messages_button.setEnabled(idle)
         importing = self.import_worker is not None and self.import_worker.isRunning()
         self.cancel_import_button.setVisible(importing)
         self.cancel_import_button.setEnabled(importing and not self.import_worker.cancel.is_set())
@@ -439,7 +337,6 @@ class ManagementPage(QWidget):
         self.selection_label.setText(f"已选 {len(rows)} 条")
         self.view_category.setEnabled(idle)
         self.search_all_button.setEnabled(idle)
-        self.send_categories.setEnabled(idle)
         self.manage_categories_button.setEnabled(idle)
         self.clear_action.setText("清空全部消息…" if cid == ALL_CATEGORY
                                  else f"清空“{self.host.messages.category_name(cid)}”…")
@@ -494,6 +391,14 @@ class ManagementPage(QWidget):
             self._suspended_state = None
             self.reload_messages(view_state=state)
 
+    def _mark_messages_rendered(self):
+        messages = self.host.messages
+        if self._render_revision != messages.revision:
+            # Record every edit even when its height did not require a layout.
+            change = messages.last_change if self._render_revision + 1 == messages.revision else ("reset", ())
+            self.list_widget.itemDelegate().invalidate_row_heights(*change)
+            self._render_revision = messages.revision
+
     def reload_messages(self, row=None, *, view_state=None):
         if self._suspended_state is not None:
             return  # The message library remains authoritative while hidden.
@@ -506,9 +411,20 @@ class ManagementPage(QWidget):
         try:
             incremental = not restoring and self._render_revision + 1 == self.host.messages.revision
             kind, changed = self.host.messages.last_change if incremental else ("reset", ())
+            needs_layout = kind != "move_category" or self.view_category.currentData() != ALL_CATEGORY
             if kind == "edit":
+                needs_layout = False
                 for index in changed:
-                    self._set_message_item(self.list_widget.item(index), index)
+                    item = self.list_widget.item(index)
+                    measure = self.list_widget.itemDelegate().size_for_text
+                    old_size = measure(item.data(Qt.ItemDataRole.UserRole))
+                    new_size = measure(self.host.messages.text_at(index))
+                    self.list_widget.fixed_height_edit = old_size == new_size
+                    try:
+                        self._set_message_item(item, index)
+                    finally:
+                        self.list_widget.fixed_height_edit = False
+                    needs_layout |= old_size != new_size
             elif kind == "append":
                 for index in range(changed[0], self.host.messages.count):
                     item = QListWidgetItem()
@@ -541,7 +457,9 @@ class ManagementPage(QWidget):
                     self._set_message_item(item, index)
                     self.list_widget.addItem(item)
                     self._items_by_key[self.host.messages.key_at(index)] = item
-            self._render_revision = self.host.messages.revision
+            self._mark_messages_rendered()
+            if kind == "edit" and needs_layout:
+                self.list_widget.scheduleDelayedItemsLayout()
             target = self._items_by_key.get(current_key)
             surviving = [self._items_by_key[key] for key in selected_keys if key in self._items_by_key]
             if target is None and surviving:
@@ -557,10 +475,8 @@ class ManagementPage(QWidget):
                     self.list_widget.clearSelection()
                     for item in surviving:
                         item.setSelected(True)
-            if kind == "move_category" and not self.search_timer.isActive():
+            if kind in ("move_category", "edit") and not self.search_timer.isActive():
                 self._filter_rows(changed)
-            elif kind == "edit" and not self.search.text().strip():
-                self.update_actions()
             else:
                 self.filter_messages()
             if restoring:
@@ -571,7 +487,9 @@ class ManagementPage(QWidget):
                     item.setSelected(True)
                 if current_key is None:
                     self.list_widget.setCurrentRow(-1)
-            if kind != "move_category" or self.view_category.currentData() != ALL_CATEGORY:
+            if restoring or (kind == "edit" and needs_layout):
+                self.list_widget.executeDelayedItemsLayout()
+            elif needs_layout:
                 self.list_widget.doItemsLayout()
             anchor = self._items_by_key.get(anchor_key)
             if anchor is not None and not anchor.isHidden():
@@ -670,7 +588,7 @@ class ManagementPage(QWidget):
         dialog.deleteLater()
         if accepted:
             if self.change(lambda: self.host.messages.append([text], cid), self.host.messages.count):
-                self.host.result_label.setText(f"消息已添加到“{self.host.messages.category_name(cid)}”。发送范围保持当前勾选。")
+                self.host.result_label.setText(f"消息已添加到“{self.host.messages.category_name(cid)}”。")
 
     def edit_message(self, *_):
         if self.import_worker is not None or self.host.closing:

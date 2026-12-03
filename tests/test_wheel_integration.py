@@ -66,14 +66,17 @@ class WheelIntegrationTests(unittest.TestCase):
         self.assertEqual(ctl.config.path.read_bytes(), original)
         self.assertEqual(WheelSettings(ctl.wheel_settings.path).categories, (self.cheer, self.attack))
 
+        ctl.window.tabs.setCurrentIndex(0)
+        ctl.messages.advance()
         ctl._select_wheel_categories((self.cheer, self.attack))
         page = ctl.window.management
         self.assertEqual(page.send_mode.full_text, "交替 · 鼓励 → 战术")
         self.assertEqual(page.next_label.text(), "C1")
-        self.assertFalse(page.restore_cycle_button.isHidden())
-        page.restore_cycle()
+        self.assertFalse(page.all_messages_button.isHidden())
+        page.all_messages_button.click()
         self.assertEqual(ctl.messages.wheel_categories, ())
-        self.assertEqual(page.next_label.text(), "A1")
+        self.assertEqual(page.next_label.text(), "A2")
+        self.assertTrue(page.all_messages_button.isHidden())
 
     def test_tray_start_and_runtime_mouse_selection_use_the_existing_sender(self):
         ctl = self.controller

@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFormLayout, QHBoxLayout, 
 
 from .app_version import VERSION
 from .config_manager import DEFAULT_CONFIG, FONT_SIZES, HOTKEYS
-from .message_manager import CATEGORY_MODES
 from .update_settings import RELEASES_PAGE, UPDATE_CHANNELS
 from .ui_theme import (CutButton, CutComboBox, CutLineEdit, Panel,
                        TacticalCheckBox, UpdateButton)
@@ -64,18 +63,12 @@ class SettingsPage(QWidget):
             if error is not None:
                 error.hide()
                 form.addRow("", error)
-        self.category_mode = CutComboBox(wheel_changes=False)
-        self.category_mode.setAccessibleName("多类别发送方式")
-        for mode, title in CATEGORY_MODES.items():
-            self.category_mode.addItem(title, mode)
-        form.addRow("多类别发送方式", self.category_mode)
         if host.wheel_settings is not None:
             self.wheel_button = action_button(self, "", self.open_wheel_settings)
             self.update_wheel_button()
             form.addRow("类别轮盘", self.wheel_button)
         controls.addLayout(form)
         controls.addWidget(label("冷却 0.2–2 秒，两个频道共用；快捷键须不同。", "muted", True))
-        self.category_mode.setToolTip("逐类：发完当前类别再换下一类。交替：每发一条换下一类。空类别自动跳过。")
         controls.addWidget(separator())
         controls.addWidget(label("界面与启动", "section"))
         self.font_size = CutComboBox(wheel_changes=False)
@@ -177,7 +170,7 @@ class SettingsPage(QWidget):
         self.save_button.setMinimumWidth(180)
         footer.addWidget(self.save_button)
         outer.addLayout(footer)
-        for control in (self.team_key, self.all_key, self.font_size, self.category_mode):
+        for control in (self.team_key, self.all_key, self.font_size):
             control.currentIndexChanged.connect(self.settings_changed)
         self.cooldown.textChanged.connect(self.settings_changed)
         self.start_hidden.toggled.connect(self.settings_changed)
@@ -207,7 +200,6 @@ class SettingsPage(QWidget):
         self.start_hidden.setChecked(value["start_hidden"])
         self.autostart.setChecked(value["autostart"])
         self.font_size.setCurrentIndex(self.font_size.findData(value["font_size"]))
-        self.category_mode.setCurrentIndex(self.category_mode.findData(value["category_mode"]))
         self.settings_changed()
 
     def open_data_folder(self):
@@ -228,7 +220,6 @@ class SettingsPage(QWidget):
                    self.all_key.currentText() != value["all_hotkey"] or
                    cooldown != value["cooldown"] or
                    self.font_size.currentData() != value["font_size"] or
-                   self.category_mode.currentData() != value["category_mode"] or
                    self.start_hidden.isChecked() != value["start_hidden"] or
                    self.autostart.isChecked() != value["autostart"])
         self.has_changes = changed
@@ -271,13 +262,9 @@ class SettingsPage(QWidget):
         try:
             value = dict(team_hotkey=self.team_key.currentText(), all_hotkey=self.all_key.currentText(),
                          cooldown=cooldown, start_hidden=self.start_hidden.isChecked(),
-                         autostart=self.autostart.isChecked(), font_size=self.font_size.currentData(),
-                         category_mode=self.category_mode.currentData())
+                         autostart=self.autostart.isChecked(), font_size=self.font_size.currentData())
             font_changed = value["font_size"] != self.host.config.value["font_size"]
-            def save():
-                self.host.save_settings(value)
-                self.host.messages.set_mode(self.host.config.value["category_mode"])
-            self.host.sender.edit(save)
+            self.host.sender.edit(lambda: self.host.save_settings(value))
             self.host.refresh_status()
             if font_changed:
                 self.host.apply_font_size()

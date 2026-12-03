@@ -90,13 +90,13 @@ def measure_import(app, window, source, sample):
 
 
 def run(report_path, started):
-    from PySide6.QtCore import qVersion, Qt
+    from PySide6.QtCore import qVersion
     from PySide6.QtWidgets import QApplication
     from PySide6.QtGui import QFontDatabase, QFontInfo
     from . import app as application
     from .app_version import VERSION
     from . import update_process
-    from .message_manager import prepare_txt_import
+    from .message_manager import UNCATEGORIZED, prepare_txt_import
 
     # Retain the real application lifecycle without claiming the user's hotkeys.
     class ProbeHotkeys:
@@ -169,17 +169,15 @@ def run(report_path, started):
             sample("prepare_import_1000", began)
             measure_import(app, window, source, sample)
             destination = controller.messages.create_category("性能检查类别")
-            # The same public operations can probe both the reference commit
-            # and the candidate with an identical harness and temporary data.
             for count in (5000, 20000):
                 controller.messages.replace([f"性能消息 {i:05d}，保持配合。" for i in range(count)])
-                controller.messages.select_categories(["all"])
+                controller.sender.select_wheel_categories(())
                 window.reload_messages()
                 app.processEvents()
                 began = time.perf_counter()
-                management.send_categories.item(0).setCheckState(Qt.CheckState.Unchecked)
+                controller._select_wheel_categories((UNCATEGORIZED,))
                 app.processEvents()
-                sample(f"select_{count}", began)
+                sample(f"select_wheel_{count}", began)
                 began = time.perf_counter()
                 controller.messages.edit_message(count // 2, "已修改的性能消息，保持配合。")
                 window.reload_messages(count // 2)

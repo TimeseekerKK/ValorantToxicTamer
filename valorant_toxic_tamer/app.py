@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon, QWidge
 
 from .config_manager import ConfigManager, data_directory, set_autostart, validate_config
 from .diagnostics import configure_logging
+from .entrypoint import main
 from .hotkey import Hotkeys
 from .message_manager import MessageManager
 from .sender import Sender
@@ -25,7 +26,6 @@ class Application(QObject):
         self.app = app
         self.config = ConfigManager(directory / "config.json")
         self.messages = MessageManager(directory / "messages.json")
-        self.messages.set_mode(self.config.value["category_mode"])
         self.log_handler = configure_logging(directory)
         self.api = WindowsAPI()
         self.notifications = Notifications()
@@ -139,7 +139,7 @@ class Application(QObject):
     def save_settings(self, value):
         validate_config(value)
         previous = self.config.value.copy()
-        changed = {key for key in value if value[key] != previous[key]}
+        changed = {key for key in previous if value.get(key, previous[key]) != previous[key]}
         if not changed:
             return
         hotkeys_changed = bool(changed & {"team_hotkey", "all_hotkey"})
@@ -165,8 +165,6 @@ class Application(QObject):
             raise
         if "cooldown" in changed:
             self.sender.cooldown = value["cooldown"]
-        if "category_mode" in changed:
-            self.messages.set_mode(value["category_mode"])
         if "font_size" in changed:
             self.tray.set_font_size(value["font_size"])
         if hotkeys_changed and self.window is not None:
@@ -211,15 +209,7 @@ class Application(QObject):
         self.app.quit()
 
 
-def main():
-    # Diagnostic modes never send keyboard input and need no UAC.
-    diagnostic = len(sys.argv) == 3 and sys.argv[1] in (
-        "--startup-check", "--update-check-smoke")
-    if not diagnostic:
-        from .elevation import ensure_administrator
-        status = ensure_administrator()
-        if status is not None:
-            return status
+def run_desktop():
     app = QApplication(sys.argv)
     app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     app.setApplicationName("ValorantToxicTamer")

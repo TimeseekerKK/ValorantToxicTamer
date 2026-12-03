@@ -23,5 +23,11 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--download-update-worker":
         from .update_process import download_worker
         return download_worker(sys.argv[2])
-    from .app import main as application_main
-    return application_main()
+    diagnostic = len(sys.argv) == 3 and sys.argv[1] in ("--startup-check", "--update-check-smoke")
+    if not diagnostic:
+        from .elevation import ensure_administrator
+        status = ensure_administrator()
+        if status is not None:
+            return status
+    from .app import run_desktop
+    return run_desktop()

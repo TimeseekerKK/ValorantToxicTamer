@@ -5,16 +5,22 @@ import sys
 from PyInstaller.archive.readers import CArchiveReader
 
 
-def check(path):
+def check(path, runtime=None):
     archive = CArchiveReader(str(path))
+    files = set(archive.toc)
+    if runtime is not None:
+        if not (runtime / "PySide6/Qt6Widgets.dll").is_file():
+            raise RuntimeError("安装目录缺少 Qt Widgets 运行库。")
+        files.update(str(p.relative_to(runtime)) for p in runtime.rglob("*") if p.is_file())
+    normalized = {name.replace("\\", "/") for name in files}
     # This pinned Qt Windows build uses the Windows ICU API, not a tool's ICU.
-    collisions = [name for name in archive.toc
+    collisions = [name for name in files
                   if Path(name).name.casefold() in ("icuuc.dll", "icuin.dll", "icudt.dll")]
     if collisions:
         raise RuntimeError(f"打包混入了可能与 Windows ICU 冲突的 DLL：{collisions}")
-    if "valorant_toxic_tamer/update_install.ps1" not in {name.replace("\\", "/") for name in archive.toc}:
+    if "valorant_toxic_tamer/update_install.ps1" not in normalized:
         raise RuntimeError("打包缺少启动安装向导所需的 update_install.ps1。")
-    if "valorant_toxic_tamer/assets/app.ico" not in {name.replace("\\", "/") for name in archive.toc}:
+    if "valorant_toxic_tamer/assets/app.ico" not in normalized:
         raise RuntimeError("打包缺少窗口和系统托盘所需的 app.ico。")
     modules = archive.open_embedded_archive("PYZ.pyz").toc
     ui_modules = {f"valorant_toxic_tamer.{name}" for name in
@@ -37,4 +43,4 @@ def check(path):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]))
+    check(*map(Path, sys.argv[1:]))

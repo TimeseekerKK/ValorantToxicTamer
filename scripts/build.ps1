@@ -23,7 +23,9 @@ try {
     $updateHelper = Join-Path $projectRoot 'valorant_toxic_tamer\update_install.ps1'
     $appIcon = Join-Path $projectRoot 'valorant_toxic_tamer\assets\app.ico'
     $entryPoint = Join-Path $projectRoot 'main.py'
-    & $pythonPath -m PyInstaller --clean --noconfirm --onefile --windowed --specpath build --icon $appIcon --add-data "${appIcon};valorant_toxic_tamer/assets" --add-data "${updateHelper};valorant_toxic_tamer" --name $appName $entryPoint
+    $bundleArgs = @('--noconfirm', '--windowed', '--specpath', 'build', '--icon', $appIcon,
+        '--add-data', "${appIcon};valorant_toxic_tamer/assets", '--add-data', "${updateHelper};valorant_toxic_tamer")
+    & $pythonPath -m PyInstaller @bundleArgs --clean --onefile --name $appName $entryPoint
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller 打包失败。' }
     & $pythonPath tests/check_package.py $outputPath
     if ($LASTEXITCODE -ne 0) { throw '打包依赖检查失败，不能分发此 EXE。' }
@@ -39,7 +41,16 @@ try {
         if (-not $InnoCompiler) {
             throw '未找到 Inno Setup 编译器，请安装 Inno Setup 6.7.4+ 并设置 INNO_SETUP_COMPILER。仅构建免安装版可使用 -SkipInstaller。'
         }
-        & $InnoCompiler "/DAppVersion=$($appVersion.Trim())" "/DAppExe=$outputPath" (Join-Path $projectRoot 'installer\ValorantToxicTamer.iss')
+        # Inno compresses the runtime once. Installed launches load these files directly.
+        $installDist = Join-Path $projectRoot 'build\installer-dist'
+        $installBundle = Join-Path $installDist 'ValorantToxicTamer'
+        & $pythonPath -m PyInstaller @bundleArgs --onedir --distpath $installDist --name ValorantToxicTamer $entryPoint
+        if ($LASTEXITCODE -ne 0) { throw '安装版运行目录构建失败。' }
+        $installExe = Join-Path $installBundle 'ValorantToxicTamer.exe'
+        $runtime = Join-Path $installBundle '_internal'
+        & $pythonPath tests/check_package.py $installExe $runtime
+        if ($LASTEXITCODE -ne 0) { throw '安装版依赖检查失败。' }
+        & $InnoCompiler "/DAppVersion=$($appVersion.Trim())" "/DAppExe=$installExe" "/DAppRuntime=$runtime" (Join-Path $projectRoot 'installer\ValorantToxicTamer.iss')
         if ($LASTEXITCODE -ne 0) { throw '安装包编译失败。' }
         Copy-Item -LiteralPath $outputPath -Destination (Join-Path $projectRoot 'dist\ValorantToxicTamer.exe') -Force
         Write-Host "安装包完成：dist\ValorantToxicTamer-Setup-v$($appVersion.Trim()).exe"

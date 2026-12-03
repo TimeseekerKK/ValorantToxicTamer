@@ -143,9 +143,9 @@ class MessageFeatureTests(unittest.TestCase):
         self.assertEqual(self.window.management.list_widget.currentRow(), 0)
         self.assertTrue(all(not self.window.management.list_widget.item(i).isHidden() for i in range(3)))
 
-    def test_expand_empty_category_search_preserves_keyword_and_send_scope(self):
+    def test_expand_empty_category_search_preserves_keyword_and_wheel_selection(self):
         cid = self.messages.create_category("空类别")
-        self.messages.select_categories([UNCATEGORIZED])
+        self.messages.select_wheel_categories([UNCATEGORIZED])
         page = self.window.management
         page.reload_messages()
         page.view_category.setCurrentIndex(page.view_category.findData(cid))
@@ -157,7 +157,7 @@ class MessageFeatureTests(unittest.TestCase):
         self.assertEqual(page.view_category.currentData(), ALL_CATEGORY)
         self.assertEqual(page.search.text(), "Bravo")
         self.assertEqual(page.list_widget.currentRow(), 1)
-        self.assertEqual(self.messages.selected_categories, [UNCATEGORIZED])
+        self.assertEqual(self.messages.wheel_categories, (UNCATEGORIZED,))
         self.assertEqual(self.messages.index, 0)
 
     def test_preview_counts_existing_and_internal_duplicates_without_writing(self):
