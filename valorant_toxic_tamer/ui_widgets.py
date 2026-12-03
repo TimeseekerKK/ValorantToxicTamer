@@ -6,7 +6,7 @@ from html import escape
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QLabel, QListWidget, QSizePolicy, QStyledItemDelegate,
-                               QStyle, QStyleOptionViewItem, QToolTip)
+                               QStyle, QToolTip)
 
 from .ui_theme import MUTED, RED, TEXT, CutButton
 
@@ -25,35 +25,6 @@ def separator():
     line.setObjectName("separator")
     line.setFixedHeight(1)
     return line
-
-
-class CategoryOrderDelegate(QStyledItemDelegate):
-    ORDER_ROLE = Qt.ItemDataRole.UserRole + 1
-
-    def paint(self, painter, option, index):
-        styled = QStyleOptionViewItem(option)
-        self.initStyleOption(styled, index)
-        order = index.data(self.ORDER_ROLE)
-        checked = styled.checkState == Qt.CheckState.Checked
-        # Keep the standard layout and hit target, replacing only the check mark.
-        if checked:
-            styled.checkState = Qt.CheckState.Unchecked
-        style = styled.widget.style()
-        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter, styled.widget)
-        if checked and order is not None:
-            rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, styled, styled.widget)
-            painter.save()
-            painter.setPen(QPen(QColor("#68ded2" if styled.state & QStyle.StateFlag.State_Enabled else MUTED), 1))
-            painter.setBrush(QColor("#203b3a"))
-            painter.drawRect(rect.adjusted(0, 0, -1, -1))
-            font = QFont(styled.font)
-            font.setBold(True)
-            text = str(order)
-            while font.pixelSize() > 8 and QFontMetrics(font).horizontalAdvance(text) > rect.width() - 4:
-                font.setPixelSize(font.pixelSize() - 1)
-            painter.setFont(font)
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-            painter.restore()
 
 
 class MessageDelegate(QStyledItemDelegate):

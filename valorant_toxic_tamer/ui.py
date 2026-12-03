@@ -16,7 +16,6 @@ class MainWindow(QMainWindow):
     def __init__(self, messages, config, sender, save_settings, *, wheel_settings=None, save_wheel_settings=None):
         super().__init__()
         self.messages, self.config, self.sender = messages, config, sender
-        self.messages.set_mode(config.value["category_mode"])
         self.save_settings = save_settings
         self.wheel_settings = wheel_settings
         self.save_wheel_settings = save_wheel_settings
@@ -100,7 +99,6 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(style_for_font_size(self.config.value["font_size"]))
         self.management.next_label.update_height()
         self.management.resize_progress()
-        self.management.resize_category_list()
         self.management.list_widget.doItemsLayout()
 
     def set_hotkey_status(self, status):
@@ -124,7 +122,7 @@ class MainWindow(QMainWindow):
             paused = self.sender.paused
             state = ("已暂停" if paused else "正在输入" if busy else f"冷却 {remaining:.1f}s" if remaining
                      else "就绪" if count else "轮盘类别已清空或删除" if self.messages.wheel_categories
-                     else "当前发送范围为空")
+                     else "等待添加消息")
             current = current or "暂无消息"
         position = index + 1 if count else 0
         category = self.messages.category_name(cid) if cid else "发送进度"
@@ -133,7 +131,7 @@ class MainWindow(QMainWindow):
         if self.management.state_label.styleSheet() != state_style:
             self.management.state_label.setStyleSheet(state_style)
         self.management.pause_button.setText("继续发送" if paused else "暂停发送")
-        self.management.update_send_order()
+        self.management.update_wheel_status()
         self.management.active_category_label.set_full_text(category)
         progress = f"第 {position} / {count} 条" if count else "00 / 00"
         if self.management.progress_label.text() != progress:

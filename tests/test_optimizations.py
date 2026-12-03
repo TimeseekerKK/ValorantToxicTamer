@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QStyleOptionViewItem
 
 from valorant_toxic_tamer.config_manager import ConfigManager
 from valorant_toxic_tamer.diagnostics import configure_logging
-from valorant_toxic_tamer.message_manager import MessageManager, ALL_CATEGORY, validate_library
+from valorant_toxic_tamer.message_manager import MessageManager, ALL_CATEGORY, UNCATEGORIZED, validate_library
 from valorant_toxic_tamer.sender import Sender
 from valorant_toxic_tamer.ui import MainWindow
 from valorant_toxic_tamer.wheel_settings import WheelSettings
@@ -62,22 +62,6 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(widget.item(60).data(Qt.ItemDataRole.UserRole), "修改后的消息")
         self.assertEqual(MessageManager(self.messages.path).text_at(60), "修改后的消息")
 
-    def test_category_selection_reuses_controls_and_does_not_rebuild_message_index(self):
-        cid = self.messages.create_category("类别")
-        self.window.reload_messages()
-        first = self.window.management.send_categories.item(0)
-        second = self.window.management.send_categories.item(1)
-        self.messages.advance()
-        positions = self.messages._positions.copy()
-        with patch.object(self.messages, "_rebuild") as rebuild:
-            self.messages.select_categories([cid])
-            self.window.management.sync_categories()
-            rebuild.assert_not_called()
-        self.assertIs(self.window.management.send_categories.item(0), first)
-        self.assertIs(self.window.management.send_categories.item(1), second)
-        self.assertEqual(self.messages._positions, positions)
-        self.assertEqual(MessageManager(self.messages.path).selected_categories, [cid])
-
     def test_edit_relayouts_only_for_height_or_visibility_changes(self):
         page = self.window.management
         widget = page.list_widget
@@ -111,13 +95,14 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(page.selected_rows(), [10000])
         self.assertEqual(self.messages.rows_for(category), [10000])
 
-    def test_long_edit_after_scope_and_same_height_edit_reuses_other_heights(self):
+    def test_long_edit_after_wheel_selection_and_same_height_edit_reuses_other_heights(self):
         page = self.window.management
         widget = page.list_widget
         delegate = widget.itemDelegate()
         widget.doItemsLayout()
         short_height = widget.visualItemRect(widget.item(0)).height()
-        page.send_categories.item(0).setCheckState(Qt.CheckState.Unchecked)
+        self.sender.select_wheel_categories((UNCATEGORIZED,))
+        self.window.refresh_status()
         page.change(lambda: self.messages.edit_message(60, "消息 060A"), 60)
         self.app.processEvents()
         for text in ("注意配合，等待队友。" * 80, "短消息"):

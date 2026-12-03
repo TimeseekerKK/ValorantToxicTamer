@@ -23,7 +23,7 @@ CHORD_KEYS = {0x09, 0x10, 0x11, VK_ALT, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA5
 
 class WheelDraft:
     def __init__(self, options, active, names):
-        self.options = (*options, (None, "恢复循环", True))
+        self.options = (*options, (None, "全部消息", True))
         self.active = active
         self.names = names
         self.hover = None
@@ -152,7 +152,7 @@ class WheelOverlay(QWidget):
         elif draft.hover is not None:
             cid, _, available = draft.options[draft.hover]
             if available:
-                hint = "松开 Alt 恢复循环" if cid is None else "松开 Alt 锁定单类"
+                hint = "松开 Alt 切换到全部消息" if cid is None else "松开 Alt 锁定单类"
         elif order:
             hint = "当前交替顺序"
         if order:

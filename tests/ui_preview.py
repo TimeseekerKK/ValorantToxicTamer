@@ -42,7 +42,7 @@ def main():
         messages.append(["辛苦了，下一把见。", "这波配合很好！", "大家加油，稳住节奏。",
                          "很高兴和大家一起打。"], friendly)
         messages.append(["等我一下，马上到。", "我来补位。", "下一局继续加油！"])
-        messages.select_categories([teamwork, friendly])
+        messages.select_wheel_categories([teamwork, friendly])
         messages.advance()
         config = ConfigManager(directory / "config.json")
         sender = Sender(messages, Mock())
