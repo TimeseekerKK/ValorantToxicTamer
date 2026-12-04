@@ -195,6 +195,15 @@ class MessageManager:
         row = self._rows[cid][position]
         return cid, len(self._rows[cid]), position, row, self._messages[row]
 
+    def upcoming_in_category(self, cid, limit):
+        """Read upcoming texts from the saved position, wrapping at the end."""
+        rows = self._rows.get(cid)
+        if not rows:
+            return ()
+        position = self._positions[cid]
+        return tuple(self._messages[rows[(position + offset) % len(rows)]]
+                     for offset in range(limit))
+
     @property
     def messages(self):
         return self._messages.copy()
