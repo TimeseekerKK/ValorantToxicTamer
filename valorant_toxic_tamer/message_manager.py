@@ -1,4 +1,5 @@
 from pathlib import Path
+from contextlib import contextmanager
 from dataclasses import dataclass
 from copy import deepcopy
 import json
@@ -149,6 +150,7 @@ class MessageManager:
         self._keys = list(range(len(value["messages"])))
         self._next_key = len(self._keys)
         self.revision = 0
+        self._change_backup = None
         self.last_change = ("reset", ())
         self._rebuild()
 
@@ -194,6 +196,28 @@ class MessageManager:
         position = self._positions[cid]
         row = self._rows[cid][position]
         return cid, len(self._rows[cid]), position, row, self._messages[row]
+
+    def upcoming_in_category(self, cid, limit):
+        """Read upcoming texts from the saved position, wrapping at the end."""
+        rows = self._rows.get(cid)
+        if not rows:
+            return ()
+        position = self._positions[cid]
+        return tuple(self._messages[rows[(position + offset) % len(rows)]]
+                     for offset in range(limit))
+
+    def preview_current(self, limit):
+        """Include the live alternation offset without advancing any cursor."""
+        if self.current_category is None:
+            return []
+        order = self._wheel_categories or (ALL_CATEGORY,)
+        result = []
+        for n in range(limit):
+            cid = order[(self._wheel_index + n) % len(order)]
+            rows = self._rows[cid]
+            row = rows[(self._positions[cid] + n // len(order)) % len(rows)]
+            result.append({"row": row, "category": self.category_for(row), "text": self.text_at(row)})
+        return result
 
     @property
     def messages(self):
@@ -277,6 +301,16 @@ class MessageManager:
         if self._wheel_categories:
             self._wheel_index = (self._wheel_index + 1) % len(self._wheel_categories)
 
+    @contextmanager
+    def backup_on_change(self, path):
+        """Take one snapshot only after validation, immediately before committing."""
+        previous = self._change_backup
+        self._change_backup = path
+        try:
+            yield
+        finally:
+            self._change_backup = previous
+
     def _commit(self, library, reset=(), *, rebuild=True,
                 keys=None, change=("reset", ()), backup_path=None):
         # Public operations validate their changed values before constructing a
@@ -284,9 +318,12 @@ class MessageManager:
         # An unchanged library must not migrate legacy data or reset progress.
         if library == self._library:
             return False
-        if self._legacy and backup_path is None:
-            backup_path = self.path.with_name(f"{self.path.stem}.legacy-{uuid4().hex}.json")
-        if backup_path is not None:
+        backups = []
+        if self._legacy and (backup_path is None or self._change_backup is not None):
+            backups.append(self.path.with_name(f"{self.path.stem}.legacy-{uuid4().hex}.json"))
+        if self._change_backup is not None or backup_path is not None:
+            backups.append(self._change_backup or backup_path)
+        for backup_path in backups:
             original = self.path.read_bytes()
             created = False
             try:
@@ -378,12 +415,15 @@ class MessageManager:
                                   change=("append", (self.count,)))
 
     def edit_message(self, row, text):
-        if self._messages[row] == text:
-            return False
-        validate_messages([text])
+        return self.edit_many({row: text})
+
+    def edit_many(self, replacements):
+        validate_messages(list(replacements.values()))
         entries = self._library["messages"].copy()
-        entries[row] = {**entries[row], "text": text}
-        return self._edit_entries(entries, (entries[row]["category"],), change=("edit", (row,)))
+        for row, text in replacements.items():
+            entries[row] = {**entries[row], "text": text}
+        return self._edit_entries(entries, {entries[row]["category"] for row in replacements},
+                                  change=("edit", tuple(replacements)))
 
     def delete_messages(self, rows):
         rows = set(rows)
@@ -437,7 +477,7 @@ class MessageManager:
         library = upgrade_library(library)
         if library == self._library:
             return None
-        backup_path = self.path.with_name(f"{self.path.stem}.before-restore-{uuid4().hex}.json")
+        backup_path = self._change_backup or self.path.with_name(f"{self.path.stem}.before-restore-{uuid4().hex}.json")
         # Copy the validated snapshot so the caller cannot mutate the live library.
         library = deepcopy(library)
         next_key = self._next_key + len(library["messages"])

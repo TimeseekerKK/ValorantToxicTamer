@@ -3,6 +3,9 @@ import sys
 
 
 def main():
+    if sys.argv[1:] == ["--mcp-stdio"]:
+        from .mcp_stdio import run
+        return run()
     if len(sys.argv) == 3 and sys.argv[1] == "--import-worker":
         from .import_process import import_worker
         return import_worker(sys.argv[2])

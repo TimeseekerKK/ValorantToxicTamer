@@ -9,6 +9,8 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QPointF, QRectF, Qt, QTim
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from .message_manager import ALL_CATEGORY
+
 
 logger = logging.getLogger("ValorantToxicTamer.category_wheel")
 WM_INPUT = 0x00FF
@@ -19,13 +21,15 @@ KEY_EXTENDED = 2
 MOUSE_LEFT_DOWN = 0x0001
 MOUSE_RIGHT_DOWN = 0x0004
 CHORD_KEYS = {0x09, 0x10, 0x11, VK_ALT, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA5}
+PREVIEW_COUNT = 5
 
 
 class WheelDraft:
-    def __init__(self, options, active, names):
+    def __init__(self, options, active, names, previews):
         self.options = (*options, (None, "全部消息", True))
         self.active = active
         self.names = names
+        self.previews = previews
         self.hover = None
         self.order = []
         self.sorting = False
@@ -67,9 +71,23 @@ class WheelDraft:
                 return (cid,) if cid is not None else ()
         return None
 
+    def preview(self):
+        selection = self.selection()
+        if selection is None:
+            return ()
+        if not selection:
+            return tuple((None, text) for text in self.previews[None])
+        rows = []
+        for index in range(PREVIEW_COUNT):
+            offset, category_index = divmod(index, len(selection))
+            cid = selection[category_index]
+            rows.append((cid, self.previews[cid][offset]))
+        return tuple(rows)
+
 
 class WheelOverlay(QWidget):
     SIZE = 432
+    HEIGHT = SIZE + 180
 
     def __init__(self):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -77,18 +95,26 @@ class WheelOverlay(QWidget):
                          | Qt.WindowType.WindowTransparentForInput)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setFixedSize(self.SIZE, self.HEIGHT)
         self.draft = None
 
+    def place(self, area, center):
+        scale = min(1.0, area.width() / self.SIZE, area.height() / self.HEIGHT)
+        self.setFixedSize(round(self.SIZE * scale), round(self.HEIGHT * scale))
+        x = round(center.x() - self.width() / 2)
+        y = round(center.y() - self.SIZE * scale / 2)
+        self.move(max(area.x(), min(x, area.right() + 1 - self.width())),
+                  max(area.y(), min(y, area.bottom() + 1 - self.height())))
+
     @staticmethod
-    def draw_text(painter, rect, text, color, size, bold=False):
+    def draw_text(painter, rect, text, color, size, bold=False, *, align=Qt.AlignmentFlag.AlignCenter):
         font = QFont("Microsoft YaHei UI")
         font.setPixelSize(size)
         font.setBold(bold)
         painter.setFont(font)
         painter.setPen(QColor(color))
         display = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, int(rect.width()))
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, display)
+        painter.drawText(rect, align, display)
 
     @staticmethod
     def sector(outer, inner, angle, step):
@@ -109,6 +135,8 @@ class WheelOverlay(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        scale = min(self.width() / self.SIZE, self.height() / self.HEIGHT)
+        painter.scale(scale, scale)
         middle = self.SIZE / 2
         outer = QRectF(7, 7, self.SIZE - 14, self.SIZE - 14)
         inner = QRectF(middle - 87, middle - 87, 174, 174)
@@ -161,7 +189,37 @@ class WheelOverlay(QWidget):
         self.draw_text(painter, QRectF(middle - 76, middle - 24, 152, 24), hint, "#EDF2F6", 16)
         self.draw_text(painter, QRectF(middle - 76, middle + 5, 152, 24),
                        "左键加入 · 右键移除", "#96A4B2", 14)
+        self.paint_preview(painter, draft)
         painter.end()
+
+    def paint_preview(self, painter, draft):
+        rows = draft.preview()
+        if not rows:
+            return
+        top = self.SIZE + 4
+        card = QRectF(7, top, self.SIZE - 14, 168)
+        painter.setBrush(QColor("#0C141D"))
+        painter.setPen(QPen(QColor("#536171"), 1.5))
+        painter.drawRoundedRect(card, 10, 10)
+        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        self.draw_text(painter, QRectF(19, top + 4, 94, 30), "接下来 5 条", "#EDF2F6", 17, True, align=left)
+        alternating = draft.sorting
+        if not alternating:
+            category = draft.names[rows[0][0]] if rows[0][0] is not None else "全部消息"
+            self.draw_text(painter, QRectF(118, top + 4, 294, 30), category, "#96A4B2", 14, align=left)
+        for number, (cid, text) in enumerate(rows, 1):
+            y = top + 35 + (number - 1) * 25
+            painter.setPen(QColor("#344351"))
+            painter.drawLine(QPointF(19, y), QPointF(413, y))
+            self.draw_text(painter, QRectF(19, y, 22, 25), str(number), "#B8D9F1", 15, True)
+            if alternating:
+                self.draw_text(painter, QRectF(50, y, 76, 25), draft.names[cid], "#96A4B2", 14, align=left)
+            x = 135 if alternating else 50
+            # Limit the work of laying out a long imported message on every redraw.
+            summary = " ".join(text[:512].splitlines())
+            if len(text) > 512:
+                summary += "…"
+            self.draw_text(painter, QRectF(x, y, 413 - x, 25), summary, "#EDF2F6", 15, align=left)
 
 
 class RawInputDevice(C.Structure):
@@ -296,6 +354,9 @@ class CategoryWheel:
             active = messages.wheel_categories
             options = tuple((cid, names[cid], bool(messages.category_count(cid)))
                             for cid in self.settings.categories if cid in names)
+            previews = {cid: messages.upcoming_in_category(cid, PREVIEW_COUNT)
+                        for cid, _, available in options if available}
+            previews[None] = messages.upcoming_in_category(ALL_CATEGORY, PREVIEW_COUNT)
         if not options and not active:
             self.finish()
             return
@@ -310,7 +371,7 @@ class CategoryWheel:
             self.report(f"已忽略：轮盘无法读取鼠标输入（{exc}）。")
             self.finish()
             return
-        self.overlay.draft = WheelDraft(options, active, names)
+        self.overlay.draft = WheelDraft(options, active, names, previews)
         self.overlay.show()
         if not self.api.is_foreground(self.target):
             self.finish()
@@ -336,8 +397,7 @@ class CategoryWheel:
         area = screen.geometry()
         x = (origin.x + (rect.right - rect.left) / 2 - monitor.monitor.left) / scale
         y = (origin.y + (rect.bottom - rect.top) / 2 - monitor.monitor.top) / scale
-        self.overlay.move(round(area.x() + x - self.overlay.SIZE / 2),
-                          round(area.y() + y - self.overlay.SIZE / 2))
+        self.overlay.place(area, QPointF(area.x() + x, area.y() + y))
         return True
 
     def mouse(self, dx, dy, buttons):

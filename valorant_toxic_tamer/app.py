@@ -35,6 +35,7 @@ class Application(QObject):
         self.quitting = False
         self.wheel_settings = WheelSettings(directory / "category-wheel.json")
         self.wheel = None
+        self.mcp = None
         self.quit_timer = QTimer(self)
         self.quit_timer.setInterval(25)
         self.quit_timer.timeout.connect(self._finish_quit)
@@ -52,6 +53,10 @@ class Application(QObject):
         self.notifications.message.connect(self.report)
         app.aboutToQuit.connect(self.cleanup)
         registered = self.hotkeys.configure(self.config.value)
+        if (directory / "mcp.json").exists():
+            self.mcp_service()
+            if self.mcp.error:
+                self.report(self.mcp.error)
         if not self.config.value["start_hidden"] or not registered:
             self.reveal(0 if registered else 1)
         self.tray.showMessage("ValorantToxicTamer", "已启动。双击托盘图标管理消息。" if registered
@@ -71,12 +76,19 @@ class Application(QObject):
         if not visible and not message.startswith(("已忽略", "队伍输入", "全体输入")):
             self.tray.showMessage("ValorantToxicTamer", message, QSystemTrayIcon.MessageIcon.Warning)
 
+    def mcp_service(self):
+        if self.mcp is None:
+            from .mcp_service import McpService
+            self.mcp = McpService(self, self.messages.path.parent)
+        return self.mcp
+
     def reveal(self, page=0):
         if self.quitting:
             return
         if self.window is None:
             from .ui import MainWindow
             self.window = MainWindow(self.messages, self.config, self.sender, self.save_settings,
+                                     mcp_service=self.mcp_service,
                                      wheel_settings=self.wheel_settings, save_wheel_settings=self.save_wheel_settings)
             self.window.updater.ready_to_install.connect(self.quit)
         self.window.set_hotkey_status(self.hotkeys.status)
@@ -171,6 +183,8 @@ class Application(QObject):
             self.window.set_hotkey_status(self.hotkeys.status)
 
     def cleanup(self):
+        if self.mcp is not None:
+            self.mcp.stop()
         self.quit_timer.stop()
         self._close_wheel()
         self.hotkeys.close()

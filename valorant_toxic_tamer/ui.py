@@ -13,10 +13,12 @@ from .ui_widgets import label, separator
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, messages, config, sender, save_settings, *, wheel_settings=None, save_wheel_settings=None):
+    def __init__(self, messages, config, sender, save_settings, *, wheel_settings=None, save_wheel_settings=None,
+                 mcp_service=None):
         super().__init__()
         self.messages, self.config, self.sender = messages, config, sender
         self.save_settings = save_settings
+        self.mcp_service = mcp_service
         self.wheel_settings = wheel_settings
         self.save_wheel_settings = save_wheel_settings
         self.settings_loaded = False

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtWidgets import QApplication, QDialog
 
 from test_core import FakeAPI
@@ -84,6 +84,10 @@ class WheelIntegrationTests(unittest.TestCase):
         ctl.save_wheel_settings(True, (self.attack, self.callout, self.cheer))
         wheel = ctl.wheel
         wheel.center_on_target = lambda: True
+        ctl.messages.select_wheel_categories((self.cheer,))
+        ctl.messages.advance()
+        ctl.messages.select_wheel_categories(())
+        ctl.messages.advance()
         with patch("valorant_toxic_tamer.category_wheel.time.monotonic", return_value=10.0) as clock:
             wheel.key(0x12, 0, 56)
             clock.return_value = 10.99
@@ -98,17 +102,37 @@ class WheelIntegrationTests(unittest.TestCase):
             wheel.poll()
         self.assertTrue(wheel.visible)
         self.assertFalse(ctl.trigger("team"))
+        draft = wheel.overlay.draft
+        self.assertEqual(draft.preview(), ())
+        wheel.mouse(-60, -5, 0)
+        self.assertEqual(draft.preview(), tuple((None, text) for text in ("A2", "B1", "B2", "C1", "C2")))
+        wheel.mouse(60, 5, 0)
         wheel.mouse(0, -60, MOUSE_LEFT_DOWN)
+        self.assertEqual(draft.preview(), ())
         wheel.mouse(60, 60, MOUSE_LEFT_DOWN)
+        self.assertEqual(draft.preview()[1], (self.callout, "B1"))
         wheel.mouse(0, 0, MOUSE_RIGHT_DOWN)
         wheel.mouse(-60, 60, MOUSE_LEFT_DOWN)
+        preview = draft.preview()
+        self.assertEqual(preview, ((self.attack, "A1"), (self.cheer, "C2"), (self.attack, "A2"),
+                                   (self.cheer, "C1"), (self.attack, "A1")))
+        wheel.mouse(-60, -60, 0)
+        self.assertEqual(draft.preview(), preview)
+        area = QRect(-960, 0, 960, 540)
+        wheel.overlay.place(area, QPointF(-480, 270))
+        self.assertTrue(area.contains(wheel.overlay.geometry()))
+        self.assertFalse(wheel.overlay.grab().isNull())
+        self.assertEqual(ctl.messages.wheel_categories, ())
+        self.assertEqual(ctl.messages.current, "A2")
         wheel.key(0x12, 1, 56)
+        self.assertIsNone(wheel.overlay.draft)
         self.assertEqual(ctl.messages.wheel_categories, (self.attack, self.cheer))
 
         ctl.sender.wait = lambda seconds: None
         now = [10]
         ctl.sender.clock = lambda: now[0]
-        for channel, expected in (("team", "A1"), ("all", "C1"), ("team", "A2")):
+        for index, (_, expected) in enumerate(preview):
+            channel = "team" if index % 2 == 0 else "all"
             self.api.events.clear()
             self.assertTrue(ctl.trigger(channel))
             ctl.sender.thread.join(2)
@@ -153,9 +177,13 @@ class WheelIntegrationTests(unittest.TestCase):
 
     def test_wheel_rendering_options_skip_empty_categories_on_confirmation(self):
         draft = WheelDraft(((self.attack, "战术", True), (self.callout, "报点", False)),
-                           (), {})
+                           (), {}, {self.attack: ("A1", "A2", "A1", "A2", "A1"), None: ()})
+        draft.hover = 0
+        self.assertEqual(draft.preview(), tuple((self.attack, text) for text in ("A1", "A2", "A1", "A2", "A1")))
         draft.hover = 1
         draft.click(MOUSE_LEFT_DOWN)
         self.assertIsNone(draft.selection())
+        self.assertEqual(draft.preview(), ())
         draft.hover = 2
         self.assertEqual(draft.selection(), ())
+        self.assertEqual(draft.preview(), ())
