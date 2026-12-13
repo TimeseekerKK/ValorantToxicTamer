@@ -18,6 +18,7 @@ class Sender:
         self.paused = False
         self.ready_at = 0.0
         self.thread = None
+        self.started_count = 0
 
     def trigger(self, channel):
         with self.lock:
@@ -51,6 +52,7 @@ class Sender:
                 args=(channel, target, message), name="message-sender")
             try:
                 self.thread.start()
+                self.started_count += 1
             except Exception:
                 self.busy = False
                 self.thread = None

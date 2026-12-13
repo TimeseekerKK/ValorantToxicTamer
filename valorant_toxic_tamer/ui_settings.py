@@ -155,6 +155,10 @@ class SettingsPage(QWidget):
         path_actions.addWidget(self.open_data_button)
         path_actions.addWidget(self.copy_path_button)
         about.addLayout(path_actions)
+        if host.mcp_service:
+            about.addWidget(separator())
+            self.mcp_button = action_button(self, "MCP 服务与权限…", self.open_mcp)
+            about.addWidget(self.mcp_button)
         about.addStretch()
         columns.addWidget(right, 2)
         scroll.setWidget(body)
@@ -175,6 +179,14 @@ class SettingsPage(QWidget):
         self.cooldown.textChanged.connect(self.settings_changed)
         self.start_hidden.toggled.connect(self.settings_changed)
         self.autostart.toggled.connect(self.settings_changed)
+
+    def open_mcp(self):
+        from .ui_mcp import McpDialog
+        if not hasattr(self, "mcp_dialog"):
+            self.mcp_dialog = McpDialog(self.host, self.host.mcp_service())
+        self.mcp_dialog.show()
+        self.mcp_dialog.raise_()
+        self.mcp_dialog.activateWindow()
 
     def update_wheel_button(self):
         value = self.host.wheel_settings
