@@ -1,6 +1,7 @@
 """Exercise real disposable workers with simulated streams, never external networking."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from valorant_toxic_tamer.update_process import download_update, download_worker_command
+from valorant_toxic_tamer.update_process import _write_progress, download_update, download_worker_command
 from valorant_toxic_tamer.update_protocol import Release
 
 
@@ -123,6 +124,30 @@ raise SystemExit(download_worker(sys.argv[1]))
         self.assertEqual(len(locked), 1)
         self.assertFalse(locked[0].exists())
         self.assertEqual(list(self.root.iterdir()), [self.target])
+
+    def test_progress_retries_only_transient_windows_locks(self):
+        progress = self.root / "progress.json"
+        progress.write_text("{}", encoding="utf-8")
+        locked = PermissionError("reader still holds progress.json")
+        locked.winerror = 5
+        replace = os.replace
+        calls = []
+
+        def busy_once(source, target):
+            calls.append(target)
+            if len(calls) == 1:
+                raise locked
+            replace(source, target)
+
+        with patch("os.replace", busy_once):
+            _write_progress(progress, {"received": 42})
+        self.assertEqual(calls, [progress, progress])
+        self.assertEqual(json.loads(progress.read_text(encoding="utf-8")), {"received": 42})
+        self.assertEqual(set(self.root.iterdir()), {progress, self.target})
+        for error, attempts in ((locked, 4), (PermissionError("denied"), 1)):
+            with patch("os.replace", side_effect=error) as move, self.assertRaises(PermissionError):
+                _write_progress(progress, {})
+            self.assertEqual(move.call_count, attempts)
 
     def test_checksum_failure_is_forwarded_and_cleaned(self):
         release = Release(self.release.version, self.release.url, self.release.size, "sha256:" + "0" * 64)

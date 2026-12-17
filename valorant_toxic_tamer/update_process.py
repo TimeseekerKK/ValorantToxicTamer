@@ -153,6 +153,18 @@ def download_update(release, target, cancel, *, progress=lambda received, total:
             _remove_staged(staged)
 
 
+def _write_progress(path, payload):
+    # The other process may still have progress.json open during os.replace.
+    for attempt in range(4):
+        try:
+            atomic_json(path, payload)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 3:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+
+
 def download_worker(manifest):
     """Run TLS and blocking reads only in the disposable download process."""
     import threading
@@ -169,7 +181,7 @@ def download_worker(manifest):
         now = time.monotonic()
         if received not in (0, total) and now - last_report < 0.1:
             return
-        atomic_json(root / "progress.json", {"received": received, "total": total, "phase": current_phase})
+        _write_progress(root / "progress.json", {"received": received, "total": total, "phase": current_phase})
         last_report = now
 
     def phase(stage):
