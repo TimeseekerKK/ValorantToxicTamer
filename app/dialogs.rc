@@ -1,0 +1,157 @@
+// Standard modal dialogs. Keep resource IDs in sync with desktop/dialogs.rs.
+#define VTT_DIALOG 0x80C808C0
+#define DROPLIST 0x00210003
+#define CHECKBOX 0x00010003
+
+101 DIALOGEX 0, 0, 328, 110
+STYLE VTT_DIALOG
+CAPTION "编辑消息"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "消息内容", -1, 12, 10, 100, 12
+    EDITTEXT 10, 12, 25, 304, 12, 0x00010080
+    LTEXT "所属类别", -1, 12, 52, 52, 14
+    COMBOBOX 11, 69, 50, 247, 112, DROPLIST
+    PUSHBUTTON "删除消息", 3, 12, 76, 64, 21
+    DEFPUSHBUTTON "保存", 1, 182, 76, 62, 21
+    PUSHBUTTON "取消", 2, 254, 76, 62, 21
+END
+
+102 DIALOGEX 0, 0, 316, 157
+STYLE VTT_DIALOG
+CAPTION "类别管理"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "选择类别", -1, 12, 15, 63, 14
+    COMBOBOX 11, 78, 12, 226, 112, DROPLIST
+    LTEXT "新名称", -1, 12, 46, 63, 14
+    EDITTEXT 10, 78, 43, 226, 12, 0x00010080
+    LTEXT "新建或重命名时填写，最多 40 个字符。", 90, 78, 61, 226, 16
+    LTEXT "", 18, 12, 92, 292, 24
+    DEFPUSHBUTTON "新建", 1, 12, 123, 63, 21
+    PUSHBUTTON "重命名", 4, 84, 123, 63, 21
+    PUSHBUTTON "删除", 3, 156, 123, 63, 21
+    PUSHBUTTON "关闭", 2, 241, 123, 63, 21
+END
+
+103 DIALOGEX 0, 0, 314, 271
+STYLE VTT_DIALOG
+CAPTION "快捷键与设置"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "队伍快捷键", -1, 12, 14, 70, 14
+    COMBOBOX 11, 89, 11, 56, 155, DROPLIST
+    LTEXT "全体快捷键", -1, 162, 14, 74, 14
+    COMBOBOX 12, 244, 11, 56, 155, DROPLIST
+    LTEXT "冷却（秒）", -1, 12, 44, 73, 14
+    EDITTEXT 10, 89, 41, 56, 12, 0x00010080
+    LTEXT "消息字号", -1, 162, 44, 74, 14
+    COMBOBOX 13, 244, 41, 56, 125, DROPLIST
+    LTEXT "冷却时间为 0.2 至 2 秒。队伍和全体共用发送进度。", 90, 12, 66, 290, 18
+    CONTROL "启动时隐藏到托盘", 14, "Button", CHECKBOX, 12, 93, 138, 15
+    CONTROL "随 Windows 登录启动", 16, "Button", CHECKBOX, 162, 93, 145, 15
+    CONTROL "本次运行启用游戏发送快捷键", 15, "Button", CHECKBOX, 12, 122, 285, 15
+    LTEXT "无畏契约在前台时，按快捷键会实际发送消息。\n请先关闭聊天框并松开修饰键。重启后需重新启用。", 91, 12, 144, 290, 41
+    LTEXT "本地数据", -1, 12, 184, 94, 14
+    PUSHBUTTON "打开文件夹", 20, 139, 178, 85, 21
+    PUSHBUTTON "复制路径", 21, 232, 178, 68, 21
+    EDITTEXT 19, 12, 205, 288, 12, 0x00010880
+    PUSHBUTTON "MCP 权限…", 17, 12, 237, 72, 21
+    PUSHBUTTON "诊断日志", 22, 90, 237, 72, 21
+    DEFPUSHBUTTON "保存", 1, 169, 237, 60, 21
+    PUSHBUTTON "取消", 2, 240, 237, 60, 21
+END
+
+104 DIALOGEX 0, 0, 296, 215
+STYLE VTT_DIALOG
+CAPTION "轮盘预设"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    CONTROL "启用左 Alt 浮动轮盘", 14, "Button", CHECKBOX, 12, 12, 260, 16
+    LTEXT "从正上方开始顺时针排列，不可重复。全部留空时，主窗口自动展示前六个非空类别。", 90, 12, 36, 270, 31
+    LTEXT "1", -1, 12, 79, 12, 15
+    COMBOBOX 21, 26, 76, 113, 100, DROPLIST
+    LTEXT "2", -1, 154, 79, 12, 15
+    COMBOBOX 22, 168, 76, 113, 100, DROPLIST
+    LTEXT "3", -1, 12, 109, 12, 15
+    COMBOBOX 23, 26, 106, 113, 100, DROPLIST
+    LTEXT "4", -1, 154, 109, 12, 15
+    COMBOBOX 24, 168, 106, 113, 100, DROPLIST
+    LTEXT "5", -1, 12, 139, 12, 15
+    COMBOBOX 25, 26, 136, 113, 100, DROPLIST
+    LTEXT "6", -1, 154, 139, 12, 15
+    COMBOBOX 26, 168, 136, 113, 100, DROPLIST
+    DEFPUSHBUTTON "保存", 1, 149, 182, 60, 21
+    PUSHBUTTON "取消", 2, 220, 182, 60, 21
+END
+
+105 DIALOGEX 0, 0, 380, 326
+STYLE VTT_DIALOG
+CAPTION "本机 MCP 服务与权限"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "先选权限，再启用服务。默认退出后令牌失效。勾选重启恢复后，当前 Windows 账户将加密保存权限和令牌。", -1, 12, 6, 356, 27
+    CONTROL "运行状态与设置", 30, "Button", CHECKBOX, 12, 35, 170, 14
+    CONTROL "读取消息和类别", 31, "Button", CHECKBOX, 194, 35, 174, 14
+    CONTROL "新增、编辑和移动消息", 32, "Button", CHECKBOX, 12, 52, 170, 14
+    CONTROL "新建和重命名类别", 33, "Button", CHECKBOX, 194, 52, 174, 14
+    CONTROL "切换类别、暂停和继续", 34, "Button", CHECKBOX, 12, 69, 170, 14
+    CONTROL "创建手动备份", 35, "Button", CHECKBOX, 194, 69, 174, 14
+    CONTROL "删除消息或类别（需确认）", 36, "Button", CHECKBOX, 12, 86, 175, 14
+    CONTROL "恢复或撤销（需确认）", 37, "Button", CHECKBOX, 194, 86, 174, 14
+    CONTROL "修改发送设置（需确认）", 38, "Button", CHECKBOX, 12, 103, 175, 14
+    CONTROL "请求单次发送（需确认）", 39, "Button", CHECKBOX, 194, 103, 174, 14
+    PUSHBUTTON "启用服务", 21, 12, 128, 79, 21
+    CONTROL "重启后恢复", 24, "Button", CHECKBOX, 103, 131, 106, 15
+    PUSHBUTTON "重置密钥…", 25, 279, 128, 89, 21
+    PUSHBUTTON "请求历史", 26, 12, 155, 79, 21
+    PUSHBUTTON "JSON 配置", 22, 194, 155, 82, 21
+    PUSHBUTTON "TOML 配置", 23, 286, 155, 82, 21
+    EDITTEXT 10, 12, 184, 356, 94, 0x00210844
+    LTEXT "最近 100 条记录，仅本次运行可见。", 90, 12, 291, 268, 28
+    DEFPUSHBUTTON "关闭窗口", 2, 291, 291, 77, 22
+END
+
+106 DIALOGEX 0, 0, 348, 210
+STYLE VTT_DIALOG
+CAPTION "MCP 请求确认"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "本机客户端请求以下操作。30 秒内未确认将自动拒绝。", -1, 12, 10, 324, 16
+    EDITTEXT 10, 12, 31, 324, 134, 0x00200844
+    DEFPUSHBUTTON "拒绝", 2, 264, 177, 72, 21
+    PUSHBUTTON "仅允许这一次", 1, 154, 177, 98, 21
+END
+
+107 DIALOGEX 0, 0, 370, 245
+STYLE VTT_DIALOG
+CAPTION "Rust 预览版更新"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "当前版本", 9, 12, 12, 338, 15
+    LTEXT "更新渠道", -1, 12, 36, 55, 14
+    COMBOBOX 11, 70, 32, 99, 80, DROPLIST
+    PUSHBUTTON "修复设置", 14, 179, 31, 83, 21
+    PUSHBUTTON "检查更新", 12, 272, 31, 86, 21
+    LTEXT "", 90, 12, 59, 346, 30
+    EDITTEXT 10, 12, 93, 346, 82, 0x00200844
+    LTEXT "仅更新主程序。保留消息、设置和旧版 EXE，重启后需重新启用发送。", -1, 12, 182, 346, 26
+    PUSHBUTTON "下载并校验", 13, 155, 212, 104, 21
+    DEFPUSHBUTTON "关闭", 2, 267, 212, 91, 21
+END
+
+108 DIALOGEX 0, 0, 386, 277
+STYLE VTT_DIALOG
+CAPTION "导入 TXT"
+FONT 10, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "目标类别", -1, 13, 15, 55, 15
+    COMBOBOX 11, 70, 11, 302, 138, DROPLIST
+    LTEXT "正在读取文件并检查重复消息…", 12, 13, 41, 360, 17
+    EDITTEXT 10, 13, 61, 359, 99, 0x00210844
+    CONTROL "跳过重复消息（与整个消息库和文件内较早的消息比较）", 13, "Button", CHECKBOX, 13, 169, 360, 16
+    LTEXT "", 14, 13, 192, 360, 16
+    LTEXT "追加后自动保存，并重置目标类别和全部消息的发送进度。", -1, 13, 214, 360, 20
+    PUSHBUTTON "追加", 1, 173, 244, 105, 21
+    DEFPUSHBUTTON "取消", 2, 286, 244, 86, 21
+END

@@ -6,6 +6,9 @@ dist/
 *.spec
 /data/
 /artifacts/
+/target/
+rust-data/
+rust-logs/
 /.tools/
 /scripts/local/
 /LICENSE.draft.md
