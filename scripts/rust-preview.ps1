@@ -25,6 +25,14 @@ try {
         & cargo @args
         if ($LASTEXITCODE -ne 0) { throw "cargo $args failed ($LASTEXITCODE)" }
     }
+    if (Test-Path -LiteralPath 'webui/package.json') {
+        if (!(Test-Path -LiteralPath 'webui/node_modules')) {
+            & pnpm --dir webui install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) { throw "pnpm install failed ($LASTEXITCODE)" }
+        }
+        & pnpm --dir webui build
+        if ($LASTEXITCODE -ne 0) { throw "pnpm build failed ($LASTEXITCODE)" }
+    }
     if ($Check) {
         Invoke-PreviewCargo fmt --all '--' --check
         Invoke-PreviewCargo clippy --workspace --locked --all-targets '--' -D warnings

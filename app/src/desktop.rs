@@ -38,6 +38,8 @@ struct Desktop {
     overlay: Option<overlay::Overlay>,
     view: View,
     paint: Option<Renderer>,
+    use_webui: bool,
+    ui: Option<ui_bridge::UiHost>,
     tray: Option<Tray>,
     edit: HWND,
     font: HFONT,
@@ -191,6 +193,9 @@ impl Desktop {
         }
     }
     fn stop(&mut self) {
+        if let Some(mut ui) = self.ui.take() {
+            ui.shutdown();
+        }
         self.mcp = None;
         self.listener = None;
         if let Some(local) = self.local.as_mut() {
@@ -361,12 +366,51 @@ fn search_click(hwnd: HWND, l: LPARAM) -> bool {
 
 fn refresh(hwnd: HWND) {
     tray::sync();
-    unsafe {
-        let _ = InvalidateRect(Some(hwnd), None, false);
+    let use_webui = access(|app| {
+        if let Some(ui) = &app.ui {
+            ui.notify_changed();
+        }
+        app.use_webui
+    })
+    .unwrap_or(false);
+    if !use_webui {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
     }
 }
 
 fn show(hwnd: HWND) {
+    show_ui(hwnd, false);
+}
+
+fn show_ui(hwnd: HWND, focus_search: bool) {
+    let webui = access(|app| {
+        if !app.use_webui {
+            return Ok(false);
+        }
+        if let Some(ui) = app.ui.as_mut() {
+            if ui.is_alive() {
+                ui.focus(focus_search);
+                return Ok(true);
+            }
+            app.ui = None;
+        }
+        match ui_bridge::UiHost::open(hwnd, focus_search) {
+            Ok(host) => {
+                app.ui = Some(host);
+                Ok(true)
+            }
+            Err(err) => {
+                app.use_webui = false;
+                app.view.status = format!("WebView2 界面启动失败，已回退原生界面。{err}");
+                Err(())
+            }
+        }
+    });
+    if matches!(webui, Some(Ok(true))) {
+        return;
+    }
     unsafe {
         let _ = KillTimer(Some(hwnd), FREE_RENDERER);
         let _ = ShowWindow(
@@ -440,6 +484,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             }
             WM_ACTIVATEAPP if w.0 == 0 => overlay::finish(hwnd, false),
             crate::mcp::REQUEST => commands::dispatch(hwnd, dialogs::ask_mcp),
+            ui_bridge::UI_REQUEST => ui_bridge::dispatch(hwnd),
+            ui_bridge::UI_NATIVE => ui_bridge::run_deferred_native(hwnd, w.0),
+            ui_bridge::UI_CLOSED => {
+                let action = access(|app| {
+                    let connected = app.ui.take().is_some_and(|u| u.was_connected());
+                    if !connected && app.use_webui {
+                        app.use_webui = false;
+                        app.view.status = "WebView2 界面未能完成初始化，已回退到原生界面。".into();
+                        return 1;
+                    }
+                    if app.tray.is_none() { 2 } else { 0 }
+                });
+                match action {
+                    Some(1) => show(hwnd),
+                    Some(2) => {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    _ => (),
+                }
+            }
             WM_TIMER if w.0 == commands::SEND_TIMER => {
                 access(|app| app.submit_pending(hwnd));
                 refresh(hwnd);
@@ -541,13 +605,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 
 #[cfg(test)]
 fn create(view: View, local: Option<Local>) -> Result<HWND> {
-    create_with_log(view, local, diagnostics::Journal::default())
+    create_with_log(view, local, diagnostics::Journal::default(), false)
 }
 
 fn create_with_log(
     mut view: View,
     local: Option<Local>,
     journal: diagnostics::Journal,
+    use_webui: bool,
 ) -> Result<HWND> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -617,6 +682,8 @@ fn create_with_log(
             overlay: None,
             view,
             paint: None,
+            use_webui,
+            ui: None,
             tray: Tray::register(hwnd, icon),
             edit,
             font,
@@ -712,7 +779,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
     }
     let mut journal = diagnostics::Journal::default();
     let (view, local) = match (mode, args.len()) {
-        ("", 0) | ("--tray" | "--show" | "--admin" | "--update-ready", 1) => {
+        ("", 0) | ("--tray" | "--show" | "--admin" | "--update-ready" | "--legacy-ui", 1) => {
             let dir = env::current_exe()?
                 .parent()
                 .ok_or("无法定位程序目录")?
@@ -731,9 +798,13 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         ),
         _ => return Err("未知预览参数".into()),
     };
+    let use_webui = !matches!(
+        mode,
+        "--legacy-ui" | "--startup-check" | "--performance-check" | "--snapshot"
+    );
     let hidden = mode == "--tray"
         || mode.is_empty() && local.as_ref().is_some_and(|l| l.config.start_hidden);
-    let hwnd = create_with_log(view, local, journal)?;
+    let hwnd = create_with_log(view, local, journal, use_webui)?;
     if mode == "--update-ready" {
         crate::updates::ready()?;
     }
@@ -779,5 +850,6 @@ mod probe;
 mod queries;
 mod theme;
 mod tray;
+mod ui_bridge;
 mod update_dialog;
 mod window;

@@ -19,6 +19,12 @@ fn main() {
         }
         return;
     }
+    if mode == "--ui" {
+        if args.len() != 1 || webui::run().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(error) = desktop::run(&args) {
         eprintln!("{error}");
         if !matches!(
@@ -49,3 +55,4 @@ fn main() {
 mod desktop;
 mod mcp;
 mod updates;
+mod webui;

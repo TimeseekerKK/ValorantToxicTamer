@@ -18,6 +18,8 @@ pub(super) enum Action {
     Delete(Vec<usize>),
     Filter,
     Batch,
+    File(usize),
+    Mcp,
 }
 
 pub(super) fn hit(app: &Desktop, msg: u32, w: WPARAM, l: LPARAM) -> Option<Action> {
@@ -93,6 +95,8 @@ pub(super) fn run(hwnd: HWND, action: Action) {
             Ok(())
         }
         Action::Batch => batch(hwnd, None),
+        Action::File(id) => file_action(hwnd, id),
+        Action::Mcp => dialogs::open_mcp(hwnd),
     };
     if let Err(e) = result {
         dialogs::alert(hwnd, e)
@@ -288,7 +292,7 @@ fn popup(
     }
 }
 
-fn swap_target(view: &View, row: usize, delta: isize) -> Option<usize> {
+pub(super) fn swap_target(view: &View, row: usize, delta: isize) -> Option<usize> {
     if !view.query.trim().is_empty() {
         return None;
     }
@@ -544,6 +548,11 @@ fn files(hwnd: HWND) -> Result<()> {
         None,
         |id| id != 8 || clear.count != 0,
     )?;
+    file_action(hwnd, action as usize)
+}
+
+fn file_action(hwnd: HWND, action: usize) -> Result<()> {
+    let clear = access(|app| ClearPlan::new(&app.view)).ok_or("窗口不可用")?;
     match action {
         0 => return Ok(()),
         2 => {

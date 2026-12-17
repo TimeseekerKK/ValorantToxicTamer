@@ -16,6 +16,9 @@ hmac = "0.12"
 sha2 = "0.10"
 tempfile = "3"
 tokio = { version = "1", features = ["net", "io-util", "time", "sync", "rt"] }
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+tao = "0.38"
+rust-embed = { version = "8", features = ["compression", "debug-embed", "mime-guess"] }
 windows = { workspace = true, features = [
     "Win32_Networking_WinHttp", "Win32_Storage_FileSystem",
     "Win32_UI_Controls_Dialogs", "Win32_System_Com","Win32_Security_Cryptography",

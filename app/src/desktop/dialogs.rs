@@ -87,6 +87,23 @@ unsafe extern "system" fn confirm_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARA
     }
 }
 
+pub(super) fn open_mcp(owner: HWND) -> Result<()> {
+    let module = unsafe { GetModuleHandleW(None)? };
+    let res = unsafe {
+        DialogBoxParamW(
+            Some(HINSTANCE(module.0)),
+            PCWSTR(105 as _),
+            Some(owner),
+            Some(mcp_proc),
+            LPARAM(owner.0 as isize),
+        )
+    };
+    if res == -1 {
+        return Err(Error::from_thread().into());
+    }
+    Ok(())
+}
+
 pub(super) fn open(hwnd: HWND, kind: Editor) -> Result<()> {
     access(|app| app.editor = Some(kind));
     let result = unsafe {
@@ -622,7 +639,12 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let (view, local) = Local::open(dir.path().into())?;
         let logs = dir.path().join("logs");
-        let owner = create_with_log(view, Some(local), diagnostics::Journal::open(logs.clone()))?;
+        let owner = create_with_log(
+            view,
+            Some(local),
+            diagnostics::Journal::open(logs.clone()),
+            false,
+        )?;
         let dialog = unsafe {
             CreateDialogParamW(
                 Some(HINSTANCE(GetModuleHandleW(None)?.0)),

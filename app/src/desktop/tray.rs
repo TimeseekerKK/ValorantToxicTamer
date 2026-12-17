@@ -180,11 +180,17 @@ fn dispatch(hwnd: HWND, id: usize) {
     match id {
         OPEN => reveal(hwnd),
         SEARCH_MESSAGES => {
-            show(hwnd);
-            let _ = keyboard::find(hwnd);
+            if access(|app| app.use_webui) == Some(true) {
+                show_ui(hwnd, true);
+            } else {
+                show(hwnd);
+                let _ = keyboard::find(hwnd);
+            }
         }
         CONFIGURE | PRESETS_MENU => {
-            show(hwnd);
+            if access(|app| app.use_webui) != Some(true) {
+                show(hwnd);
+            }
             let editor = if id == CONFIGURE {
                 Editor::Settings
             } else {
