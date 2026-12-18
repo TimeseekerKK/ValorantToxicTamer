@@ -1,0 +1,1119 @@
+//! Authenticated local named-pipe bridge between the resident daemon and `--ui`.
+use super::*;
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    process::{Child, Command},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    net::windows::named_pipe::ServerOptions,
+    runtime,
+    sync::{mpsc as tokio_mpsc, oneshot},
+    time::timeout,
+};
+use vtt_core::{ALL, Category, Change, Message, UNCATEGORIZED, WheelSettings, validate_message};
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+};
+use windows::core::{HSTRING, PCWSTR};
+
+pub(super) const UI_REQUEST: u32 = 0x8012;
+pub(super) const UI_CLOSED: u32 = 0x8013;
+pub(super) const UI_NATIVE: u32 = 0x8014;
+const LIMIT: usize = 2 * 1024 * 1024;
+
+pub(super) struct UiCall {
+    pub method: String,
+    pub params: Value,
+    pub reply: oneshot::Sender<Value>,
+}
+
+pub(super) struct UiHost {
+    child: Child,
+    inbox: mpsc::Receiver<UiCall>,
+    events: tokio_mpsc::UnboundedSender<String>,
+    shutdown: Option<oneshot::Sender<()>>,
+    worker: Option<thread::JoinHandle<()>>,
+    connected: Arc<AtomicBool>,
+}
+
+impl Drop for UiHost {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn random_hex(bytes_len: usize) -> std::io::Result<String> {
+    let mut bytes = vec![0u8; bytes_len];
+    getrandom::fill(&mut bytes).map_err(|_| std::io::Error::other("无法生成随机数"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+async fn read_line_limited<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    let n = reader
+        .take(LIMIT as u64)
+        .read_until(b'\n', &mut buf)
+        .await
+        .ok()?;
+    if n == 0 || buf.pop() != Some(b'\n') {
+        return None;
+    }
+    Some(buf)
+}
+
+async fn verify_hello<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, token: &str) -> bool {
+    let Ok(Some(line)) = timeout(Duration::from_secs(5), read_line_limited(reader)).await else {
+        return false;
+    };
+    let Ok(msg) = serde_json::from_slice::<Value>(&line) else {
+        return false;
+    };
+    msg.get("hello").and_then(Value::as_str) == Some(token)
+}
+
+async fn serve_pipe<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    pipe: S,
+    token: &str,
+    connected: Arc<AtomicBool>,
+    inbox_tx: mpsc::SyncSender<UiCall>,
+    mut event_rx: tokio_mpsc::UnboundedReceiver<String>,
+    mut stop_rx: oneshot::Receiver<()>,
+    owner: usize,
+) {
+    let (read_half, mut write_half) = tokio::io::split(pipe);
+    let mut reader = BufReader::new(read_half);
+    if !verify_hello(&mut reader, token).await {
+        return;
+    }
+    connected.store(true, Ordering::Release);
+    let (out_tx, mut out_rx) = tokio_mpsc::unbounded_channel::<String>();
+    let event_forwarder = out_tx.clone();
+    let event_task = tokio::spawn(async move {
+        while let Some(ev) = event_rx.recv().await {
+            if event_forwarder.send(ev).is_err() {
+                break;
+            }
+        }
+    });
+    let writer_task = tokio::spawn(async move {
+        while let Some(text) = out_rx.recv().await {
+            if write_half.write_all(text.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let reader_tx = out_tx.clone();
+    let mut reader_task = tokio::spawn(async move {
+        while let Some(bytes) = read_line_limited(&mut reader).await {
+            let Ok(req) = serde_json::from_slice::<Value>(&bytes) else {
+                continue;
+            };
+            let id = req.get("id").cloned().unwrap_or(Value::Null);
+            let Some(method) = req.get("method").and_then(Value::as_str).map(str::to_owned) else {
+                let _ = reader_tx.send(format!(
+                    "{}\n",
+                    json!({"id": id, "ok": false, "error": "缺少 method"})
+                ));
+                continue;
+            };
+            let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if inbox_tx
+                .try_send(UiCall {
+                    method,
+                    params,
+                    reply: reply_tx,
+                })
+                .is_err()
+                || unsafe { PostMessageW(Some(HWND(owner as _)), UI_REQUEST, WPARAM(0), LPARAM(0)) }
+                    .is_err()
+            {
+                let _ = reader_tx.send(format!(
+                    "{}\n",
+                    json!({"id": id, "ok": false, "error": "桌面程序忙"})
+                ));
+                continue;
+            }
+            let out = reader_tx.clone();
+            tokio::spawn(async move {
+                let payload = reply_rx
+                    .await
+                    .unwrap_or_else(|_| json!({"ok": false, "error": "请求已取消"}));
+                let envelope = match payload {
+                    Value::Object(mut map) => {
+                        map.insert("id".into(), id);
+                        Value::Object(map)
+                    }
+                    other => json!({"id": id, "ok": true, "result": other}),
+                };
+                if let Ok(mut text) = serde_json::to_string(&envelope) {
+                    text.push('\n');
+                    let _ = out.send(text);
+                }
+            });
+        }
+    });
+
+    while !reader_task.is_finished() && stop_rx.try_recv().is_err() {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    reader_task.abort();
+    let _ = (&mut reader_task).await;
+    event_task.abort();
+    drop(out_tx);
+    let _ = writer_task.await;
+}
+
+impl UiHost {
+    pub fn open(hwnd: HWND, focus_search: bool) -> Result<Self> {
+        let token = random_hex(32)?;
+        let suffix = random_hex(8)?;
+        let pipe_name = format!(r"\\.\pipe\VTT-UI-{suffix}");
+        let rt = runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let server = {
+            let _guard = rt.enter();
+            ServerOptions::new()
+                .reject_remote_clients(true)
+                .first_pipe_instance(true)
+                .create(&pipe_name)?
+        };
+        let exe = std::env::current_exe()?;
+        let mut cmd = Command::new(exe);
+        cmd.arg("--ui")
+            .env("VTT_UI_PIPE", &pipe_name)
+            .env("VTT_UI_TOKEN", &token)
+            .env("VTT_UI_FOCUS_SEARCH", if focus_search { "1" } else { "0" });
+        let child = cmd.spawn()?;
+        let (inbox_tx, inbox) = mpsc::sync_channel(64);
+        let (event_tx, event_rx) = tokio_mpsc::unbounded_channel();
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let connected = Arc::new(AtomicBool::new(false));
+        let connected_worker = Arc::clone(&connected);
+        let owner = hwnd.0 as usize;
+
+        let worker = thread::Builder::new()
+            .name("vtt-ui-bridge".into())
+            .spawn(move || {
+                rt.block_on(async move {
+                    if timeout(Duration::from_secs(8), server.connect())
+                        .await
+                        .is_ok_and(|res| res.is_ok())
+                    {
+                        serve_pipe(
+                            server,
+                            &token,
+                            connected_worker,
+                            inbox_tx,
+                            event_rx,
+                            stop_rx,
+                            owner,
+                        )
+                        .await;
+                    }
+                    unsafe {
+                        let _ =
+                            PostMessageW(Some(HWND(owner as _)), UI_CLOSED, WPARAM(0), LPARAM(0));
+                    }
+                });
+            })?;
+
+        Ok(Self {
+            child,
+            inbox,
+            events: event_tx,
+            shutdown: Some(stop_tx),
+            worker: Some(worker),
+            connected,
+        })
+    }
+
+    pub fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub fn was_connected(&self) -> bool {
+        self.connected.load(Ordering::Acquire)
+    }
+
+    pub fn notify_changed(&self) {
+        let _ = self
+            .events
+            .send(format!("{}\n", json!({"event": "state_changed"})));
+    }
+
+    pub fn focus(&self, search: bool) {
+        let _ = self
+            .events
+            .send(format!("{}\n", json!({"event": "focus", "search": search})));
+    }
+
+    pub fn shutdown(&mut self) {
+        let _ = self
+            .events
+            .send(format!("{}\n", json!({"event": "shutdown"})));
+        if let Some(stop) = self.shutdown.take() {
+            let _ = stop.send(());
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            if !self.is_alive() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if self.is_alive() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn next_row(session: &vtt_core::Session) -> Option<usize> {
+    session.preview(1).first().copied()
+}
+
+fn wheel_preview_items(session: &vtt_core::Session, ids: &[String]) -> Vec<Value> {
+    let lib = session.library();
+    let rows = if ids.is_empty() {
+        session.draft_preview(&[])
+    } else {
+        session.draft_preview(ids)
+    };
+    rows.into_iter()
+        .filter_map(|row| {
+            let msg = lib.messages.get(row)?;
+            Some(json!({
+                "row": row,
+                "text": msg.text,
+                "category": msg.category,
+                "category_name": lib.category_name(&msg.category).unwrap_or("未分类"),
+            }))
+        })
+        .collect()
+}
+
+pub(super) fn build_snapshot(app: &Desktop) -> Value {
+    let view = &app.view;
+    let session = &view.session;
+    let lib = session.library();
+    let categories: Vec<Value> = lib
+        .categories
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "name": c.name,
+                "count": session.count(&c.id),
+                "builtin": c.id == UNCATEGORIZED,
+            })
+        })
+        .collect();
+    let options: Vec<Value> = view
+        .wheel
+        .options
+        .iter()
+        .map(|id| {
+            json!({
+                "id": id,
+                "name": lib.category_name(id).unwrap_or("未分类"),
+                "count": session.count(id),
+                "available": session.available(id),
+                "is_all": id == ALL,
+            })
+        })
+        .collect();
+    let preview: Vec<Value> = session
+        .preview(5)
+        .into_iter()
+        .filter_map(|row| {
+            let msg = lib.messages.get(row)?;
+            Some(json!({
+                "row": row,
+                "text": msg.text,
+                "category": msg.category,
+                "category_name": lib.category_name(&msg.category).unwrap_or("未分类"),
+            }))
+        })
+        .collect();
+    let clear_count = session.count(&view.filter);
+    let clear_label = if view.filter == ALL {
+        "全部消息".to_string()
+    } else {
+        format!("类别「{}」", lib.category_name(&view.filter).unwrap_or(""))
+    };
+    json!({
+        "version": crate::updates::CURRENT,
+        "local": view.local,
+        "has_tray": app.tray.is_some(),
+        "enabled": view.enabled,
+        "paused": view.paused,
+        "busy": app.sender.busy(),
+        "mcp_active": app.mcp.is_some(),
+        "keys": view.keys,
+        "status": view.status,
+        "font_size": view.font_size,
+        "filter": view.filter,
+        "query": view.query,
+        "total_messages": lib.messages.len(),
+        "filtered_count": view.rows.len(),
+        "scope_count": session.count(&view.filter),
+        "revision": session.revision(),
+        "mode_label": view.mode_label(),
+        "progress_label": view.progress_label(),
+        "selected_categories": session.selected(),
+        "next_row": next_row(session),
+        "clear_label": clear_label,
+        "clear_count": clear_count,
+        "categories": categories,
+        "wheel": {
+            "options": options,
+            "order": view.wheel.order,
+            "sorting": view.wheel.sorting,
+            "preview": preview,
+        }
+    })
+}
+
+pub(super) fn query_page_data(
+    view: &mut View,
+    filter: Option<&str>,
+    query: Option<&str>,
+    offset: usize,
+    limit: usize,
+) -> Value {
+    if let Some(f) = filter
+        && view.filter != f
+    {
+        view.set_filter(f.to_owned());
+    }
+    if let Some(q) = query
+        && view.query != q
+    {
+        view.search(q.to_owned());
+    }
+    let total = view.rows.len();
+    let start = offset.min(total);
+    let end = start.saturating_add(limit.clamp(1, 200)).min(total);
+    let lib = view.session.library();
+    let items: Vec<Value> = view.rows[start..end]
+        .iter()
+        .filter_map(|&row| {
+            let msg = lib.messages.get(row)?;
+            Some(json!({
+                "row": row,
+                "text": msg.text,
+                "category": msg.category,
+                "category_name": lib.category_name(&msg.category).unwrap_or("未分类"),
+            }))
+        })
+        .collect();
+    json!({
+        "total": total,
+        "scope_count": view.session.count(&view.filter),
+        "revision": view.session.revision(),
+        "next_row": next_row(&view.session),
+        "offset": start,
+        "items": items,
+    })
+}
+
+fn build_settings_state(app: &Desktop) -> Result<Value> {
+    let local = app.local.as_ref().ok_or("只读预览模式不支持修改设置")?;
+    let cfg = &local.config;
+    Ok(json!({
+        "team_hotkey": cfg.team_hotkey,
+        "all_hotkey": cfg.all_hotkey,
+        "cooldown": cfg.cooldown,
+        "font_size": cfg.font_size,
+        "start_hidden": cfg.start_hidden,
+        "autostart": cfg.autostart,
+        "hotkeys_enabled": local.hotkeys.enabled(),
+        "data_dir": local.dir.to_string_lossy(),
+        "logs_failed": app.journal.failed,
+    }))
+}
+
+fn build_wheel_presets_state(app: &Desktop) -> Result<Value> {
+    let local = app.local.as_ref().ok_or("只读预览模式不支持修改轮盘预设")?;
+    Ok(json!({
+        "enabled": local.wheel.enabled,
+        "categories": local.wheel.categories,
+    }))
+}
+
+fn build_mcp_state(app: &Desktop) -> Result<Value> {
+    use crate::mcp::{Service, catalog};
+    let local = app.local.as_ref().ok_or("只读预览模式不提供 MCP 服务")?;
+    let saved = app.mcp.is_none() && Service::has_saved(&local.dir)?;
+    Ok(json!({
+        "active": app.mcp.is_some(),
+        "saved": saved,
+        "remembered": app.mcp.as_ref().is_some_and(|s| s.remembered),
+        "grants": app.mcp.as_ref().map_or(catalog::DEFAULT, |s| s.grants),
+        "history": app.journal.history(),
+    }))
+}
+
+fn parse_grants(params: &Value) -> Result<crate::mcp::catalog::Permissions> {
+    let arr = params
+        .get("grants")
+        .and_then(Value::as_array)
+        .ok_or("无效的权限配置")?;
+    if arr.len() != crate::mcp::catalog::PERMISSIONS.len() {
+        return Err("无效的权限配置".into());
+    }
+    let mut grants = [false; crate::mcp::catalog::PERMISSIONS.len()];
+    for (slot, val) in grants.iter_mut().zip(arr.iter()) {
+        *slot = val.as_bool().ok_or("无效的权限配置")?;
+    }
+    Ok(grants)
+}
+
+fn validate_wheel_presets(ids: &[String]) -> Result<Vec<String>> {
+    let mut seen = HashSet::new();
+    let mut cleaned = Vec::new();
+    for raw in ids {
+        let id = raw.trim();
+        if id.is_empty() {
+            continue;
+        }
+        if !seen.insert(id.to_owned()) {
+            return Err("预设类别不能重复".into());
+        }
+        cleaned.push(id.to_owned());
+    }
+    if cleaned.len() > 6 {
+        return Err("最多选择 6 个预设类别".into());
+    }
+    Ok(cleaned)
+}
+
+fn open_local_folder(hwnd: HWND, app: &Desktop, logs: bool) -> Result<()> {
+    if logs && app.journal.failed {
+        return Err("最近一次写入诊断日志失败。请检查 logs 目录和磁盘空间。".into());
+    }
+    let dir = if logs {
+        app.journal.folder()?
+    } else {
+        app.local.as_ref().ok_or("未打开本地消息库")?.dir.clone()
+    };
+    if !dir.is_dir() {
+        return Err("本地数据目录不存在。".into());
+    }
+    let result = unsafe {
+        ShellExecuteW(
+            Some(hwnd),
+            w!("open"),
+            &HSTRING::from(dir.as_os_str()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err("无法打开文件夹。".into());
+    }
+    Ok(())
+}
+
+fn native_target_id(target: &str) -> Option<usize> {
+    match target {
+        "settings" => Some(1),
+        "categories" => Some(2),
+        "wheel" => Some(3),
+        "import_txt" => Some(11),
+        "export_txt" => Some(12),
+        "backup_json" => Some(13),
+        "restore_json" => Some(14),
+        "import_legacy" => Some(15),
+        "update" => Some(16),
+        "clear" => Some(18),
+        "mcp" => Some(19),
+        _ => None,
+    }
+}
+
+pub(super) fn run_deferred_native(hwnd: HWND, id: usize) {
+    let action = match id {
+        1 => management::Action::Editor(Editor::Settings),
+        2 => management::Action::Editor(Editor::Categories),
+        3 => management::Action::Editor(Editor::Wheel),
+        11 => management::Action::File(1),
+        12 => management::Action::File(2),
+        13 => management::Action::File(3),
+        14 => management::Action::File(4),
+        15 => management::Action::File(5),
+        16 => management::Action::File(6),
+        18 => management::Action::File(8),
+        19 => management::Action::Mcp,
+        _ => return,
+    };
+    management::run(hwnd, action);
+}
+
+fn verify_revision(current: u64, params: &Value) -> Result<()> {
+    let Some(raw) = params.get("revision") else {
+        return Ok(());
+    };
+    let Some(expected) = raw.as_u64() else {
+        return Err("无效的消息库版本".into());
+    };
+    if expected != current {
+        return Err("消息库已更新，请重新确认后再操作。".into());
+    }
+    Ok(())
+}
+
+fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> Value {
+    let ok = |result: Value| json!({"ok": true, "result": result});
+    let err = |msg: &str| json!({"ok": false, "error": msg});
+    match method {
+        "get_snapshot" => ok(build_snapshot(app)),
+        "query_page" => {
+            let filter = params.get("filter").and_then(Value::as_str);
+            let query = params.get("query").and_then(Value::as_str);
+            let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(80) as usize;
+            ok(query_page_data(&mut app.view, filter, query, offset, limit))
+        }
+        "wheel_preview" => {
+            let ids: Vec<String> = params
+                .get("categories")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            ok(json!({"preview": wheel_preview_items(&app.view.session, &ids)}))
+        }
+        "add_message" => {
+            let Some(text) = params.get("text").and_then(Value::as_str) else {
+                return err("缺少消息内容");
+            };
+            let text = text.trim().to_owned();
+            if let Err(msg) = validate_message(&text) {
+                return err(msg);
+            }
+            let category = params
+                .get("category")
+                .and_then(Value::as_str)
+                .filter(|c| *c != ALL)
+                .unwrap_or(UNCATEGORIZED)
+                .to_owned();
+            match app.change(Change::Append(category, vec![text])) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "update_message" => {
+            if let Err(e) = verify_revision(app.view.session.revision(), params) {
+                return err(&e.to_string());
+            }
+            let Some(row) = params
+                .get("row")
+                .and_then(Value::as_u64)
+                .map(|r| r as usize)
+            else {
+                return err("缺少消息行号");
+            };
+            let Some(text) = params.get("text").and_then(Value::as_str) else {
+                return err("缺少消息内容");
+            };
+            let text = text.trim().to_owned();
+            if let Err(msg) = validate_message(&text) {
+                return err(msg);
+            }
+            let category = params
+                .get("category")
+                .and_then(Value::as_str)
+                .filter(|c| *c != ALL)
+                .unwrap_or(UNCATEGORIZED)
+                .to_owned();
+            match app.change(Change::Replace(row, Message { text, category })) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "delete_messages" => {
+            if let Err(e) = verify_revision(app.view.session.revision(), params) {
+                return err(&e.to_string());
+            }
+            let rows: Vec<usize> = params
+                .get("rows")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_u64)
+                        .map(|r| r as usize)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if rows.is_empty() {
+                return err("未选择消息");
+            }
+            match app.change(Change::Delete(rows)) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "move_messages" => {
+            if let Err(e) = verify_revision(app.view.session.revision(), params) {
+                return err(&e.to_string());
+            }
+            let rows: Vec<usize> = params
+                .get("rows")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_u64)
+                        .map(|r| r as usize)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some(category) = params.get("category").and_then(Value::as_str) else {
+                return err("缺少目标类别");
+            };
+            if rows.is_empty() {
+                return err("未选择消息");
+            }
+            match app.change(Change::Move(rows, category.to_owned())) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "swap_message" => {
+            if let Err(e) = verify_revision(app.view.session.revision(), params) {
+                return err(&e.to_string());
+            }
+            let Some(row) = params
+                .get("row")
+                .and_then(Value::as_u64)
+                .map(|r| r as usize)
+            else {
+                return err("缺少消息行号");
+            };
+            let delta = match params.get("direction").and_then(Value::as_str) {
+                Some("up") => -1,
+                Some("down") => 1,
+                _ => return err("无效的移动方向"),
+            };
+            let Some(target) = management::swap_target(&app.view, row, delta) else {
+                return err("当前无法调整顺序");
+            };
+            match app.change(Change::Swap(row, target)) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "create_category" => {
+            let Some(name) = params.get("name").and_then(Value::as_str) else {
+                return err("缺少类别名称");
+            };
+            let id = format!(
+                "cat_{:x}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            );
+            match app.change(Change::Create(Category {
+                id,
+                name: name.trim().to_owned(),
+            })) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "rename_category" => {
+            let Some(id) = params.get("id").and_then(Value::as_str) else {
+                return err("缺少类别 ID");
+            };
+            let Some(name) = params.get("name").and_then(Value::as_str) else {
+                return err("缺少类别名称");
+            };
+            match app.change(Change::Rename(id.to_owned(), name.trim().to_owned())) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "delete_category" => {
+            let Some(id) = params.get("id").and_then(Value::as_str) else {
+                return err("缺少类别 ID");
+            };
+            match app.change(Change::Remove(id.to_owned())) {
+                Ok(()) => {
+                    if app.view.filter == id {
+                        app.view.set_filter(ALL.into());
+                    }
+                    ok(build_snapshot(app))
+                }
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "wheel_choose" => {
+            if app.sender.busy() {
+                return err("输入中，请稍后再切换");
+            }
+            let ids: Vec<String> = params
+                .get("categories")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    let mut seen = HashSet::new();
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|id| *id != ALL && seen.insert((*id).to_owned()))
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            match app.view.choose(&ids) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(e),
+            }
+        }
+        "use_all" => {
+            app.use_all();
+            ok(build_snapshot(app))
+        }
+        "toggle_pause" => {
+            app.toggle_pause();
+            ok(build_snapshot(app))
+        }
+        "simulate_next" => {
+            if !app.view.enabled {
+                app.view.status = if app.view.session.advance().is_some() {
+                    "已模拟推进一条，没有提交输入。"
+                } else {
+                    "没有可用消息，请先添加消息或重新选择类别。"
+                }
+                .into();
+                app.reset_wheel();
+            }
+            ok(build_snapshot(app))
+        }
+        "open_native" => {
+            let Some(target) = params.get("target").and_then(Value::as_str) else {
+                return err("缺少目标操作");
+            };
+            let Some(id) = native_target_id(target) else {
+                return err("未知原生操作");
+            };
+            if !app.view.local {
+                return err("只读预览模式不支持此操作");
+            }
+            if app.modal || app.sender.busy() {
+                return err("当前有未完成的操作");
+            }
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), UI_NATIVE, WPARAM(id), LPARAM(0));
+            }
+            ok(json!({"opened": true}))
+        }
+        "get_settings" => match build_settings_state(app) {
+            Ok(state) => ok(state),
+            Err(e) => err(&e.to_string()),
+        },
+        "save_settings" => {
+            let mut cfg = match app.local.as_ref() {
+                Some(local) => local.config.clone(),
+                None => return err("只读预览模式不支持修改设置"),
+            };
+            let Some(team_hotkey) = params.get("team_hotkey").and_then(Value::as_str) else {
+                return err("缺少队伍快捷键");
+            };
+            let Some(all_hotkey) = params.get("all_hotkey").and_then(Value::as_str) else {
+                return err("缺少全体快捷键");
+            };
+            let Some(cooldown) = params.get("cooldown").and_then(Value::as_f64) else {
+                return err("冷却时间应为 0.2 至 2 之间的数字");
+            };
+            let Some(font_size) = params.get("font_size").and_then(Value::as_u64) else {
+                return err("缺少消息字号");
+            };
+            let Ok(font_size) = u8::try_from(font_size) else {
+                return err("消息字号无效");
+            };
+            let Some(start_hidden) = params.get("start_hidden").and_then(Value::as_bool) else {
+                return err("缺少隐藏设置");
+            };
+            let Some(autostart) = params.get("autostart").and_then(Value::as_bool) else {
+                return err("缺少自启设置");
+            };
+            let Some(hotkeys_enabled) = params.get("hotkeys_enabled").and_then(Value::as_bool)
+            else {
+                return err("缺少热键启用状态");
+            };
+            cfg.team_hotkey = team_hotkey.trim().to_owned();
+            cfg.all_hotkey = all_hotkey.trim().to_owned();
+            cfg.cooldown = cooldown;
+            cfg.font_size = font_size;
+            cfg.start_hidden = start_hidden;
+            cfg.autostart = autostart;
+            if let Err(e) = cfg.validate() {
+                return err(e);
+            }
+            match app.configure(hwnd, cfg, hotkeys_enabled) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "open_folder" => {
+            let logs = params.get("target").and_then(Value::as_str) == Some("logs");
+            match open_local_folder(hwnd, app, logs) {
+                Ok(()) => ok(json!({"opened": true})),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "get_wheel_presets" => match build_wheel_presets_state(app) {
+            Ok(state) => ok(state),
+            Err(e) => err(&e.to_string()),
+        },
+        "save_wheel_presets" => {
+            let Some(enabled) = params.get("enabled").and_then(Value::as_bool) else {
+                return err("缺少浮动轮盘开关");
+            };
+            let raw_ids: Vec<String> = params
+                .get("categories")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let categories = match validate_wheel_presets(&raw_ids) {
+                Ok(c) => c,
+                Err(e) => return err(&e.to_string()),
+            };
+            match app.set_presets(
+                hwnd,
+                WheelSettings {
+                    categories,
+                    enabled,
+                },
+            ) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "get_mcp_state" => match build_mcp_state(app) {
+            Ok(state) => ok(state),
+            Err(e) => err(&e.to_string()),
+        },
+        "mcp_toggle" => {
+            use crate::mcp::Service;
+            let dir = match app.local.as_ref() {
+                Some(local) => local.dir.clone(),
+                None => return err("只读预览模式不提供 MCP 服务"),
+            };
+            let saved = match Service::has_saved(&dir) {
+                Ok(s) => s,
+                Err(e) => return err(&e.to_string()),
+            };
+            if app.mcp.is_some() || saved {
+                if let Err(e) = Service::forget(&dir) {
+                    return err(&format!("清除已保存的 MCP 配置失败，停用未生效。{e}"));
+                }
+                app.cancel_pending(hwnd);
+                app.mcp = None;
+                app.journal.mcp("MCP", "已停用，旧密钥失效");
+            } else {
+                let grants = match parse_grants(params) {
+                    Ok(g) => g,
+                    Err(e) => return err(&e.to_string()),
+                };
+                if !grants.contains(&true) {
+                    return err("请至少选择一项权限。");
+                }
+                let remember = params
+                    .get("remember")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let mut service = match Service::start(hwnd, grants) {
+                    Ok(s) => s,
+                    Err(e) => return err(&e.to_string()),
+                };
+                if remember && let Err(e) = service.remember(&dir) {
+                    return err(&e.to_string());
+                }
+                app.mcp = Some(service);
+                app.journal.mcp("MCP", "已启用");
+            }
+            let _ = dialogs::mcp_title(hwnd, app);
+            match build_mcp_state(app) {
+                Ok(mcp) => ok(json!({"mcp": mcp, "snapshot": build_snapshot(app)})),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "mcp_rotate" => {
+            let dir = match app.local.as_ref() {
+                Some(local) => local.dir.clone(),
+                None => return err("只读预览模式不提供 MCP 服务"),
+            };
+            let Some(service) = app.mcp.as_mut() else {
+                return err("请先启用服务。");
+            };
+            if let Err(e) = service.rotate(hwnd, &dir) {
+                app.journal.mcp("MCP", "密钥重置失败");
+                return err(&format!("重置失败，原密钥仍有效。{e}"));
+            }
+            app.cancel_pending(hwnd);
+            app.journal.mcp("MCP", "密钥已重置，请更新客户端配置");
+            let _ = dialogs::mcp_title(hwnd, app);
+            match build_mcp_state(app) {
+                Ok(mcp) => ok(json!({"mcp": mcp, "snapshot": build_snapshot(app)})),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "mcp_config" => {
+            let toml = params.get("toml").and_then(Value::as_bool).unwrap_or(false);
+            let Some(service) = app.mcp.as_ref() else {
+                return err("请先启用服务。");
+            };
+            match service.config(toml) {
+                Ok(config) => ok(json!({"config": config})),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        _ => err("未知指令"),
+    }
+}
+
+pub(super) fn dispatch(hwnd: HWND) {
+    let mut pending = Vec::new();
+    access(|app| {
+        if let Some(ui) = &app.ui {
+            while let Ok(call) = ui.inbox.try_recv() {
+                pending.push(call);
+            }
+        }
+    });
+    for call in pending {
+        let mut mutated = false;
+        let response = access(|app| {
+            let res = handle_call(hwnd, app, &call.method, &call.params);
+            mutated = matches!(
+                call.method.as_str(),
+                "add_message"
+                    | "update_message"
+                    | "delete_messages"
+                    | "move_messages"
+                    | "swap_message"
+                    | "create_category"
+                    | "rename_category"
+                    | "delete_category"
+                    | "wheel_choose"
+                    | "use_all"
+                    | "toggle_pause"
+                    | "simulate_next"
+                    | "save_settings"
+                    | "save_wheel_presets"
+                    | "mcp_toggle"
+                    | "mcp_rotate"
+            );
+            res
+        })
+        .unwrap_or_else(|| json!({"ok": false, "error": "窗口不可用"}));
+        let _ = call.reply.send(response);
+        if mutated {
+            tray::sync();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handshake_rejects_wrong_token() {
+        let rt = runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (mut client, server) = tokio::io::duplex(1024);
+            client.write_all(b"{\"hello\":\"wrong\"}\n").await.unwrap();
+            let (_read, write) = tokio::io::split(server);
+            let _ = write;
+            let (client2, server2) = tokio::io::duplex(1024);
+            let mut client2 = client2;
+            client2.write_all(b"{\"hello\":\"wrong\"}\n").await.unwrap();
+            let mut reader = BufReader::new(server2);
+            assert!(!verify_hello(&mut reader, "expected").await);
+
+            let (mut client3, server3) = tokio::io::duplex(1024);
+            client3
+                .write_all(b"{\"hello\":\"expected\"}\n")
+                .await
+                .unwrap();
+            let mut reader3 = BufReader::new(server3);
+            assert!(verify_hello(&mut reader3, "expected").await);
+        });
+    }
+
+    #[test]
+    fn query_page_handles_filtering_and_paging() {
+        let lib = samples(25);
+        let mut view = model(lib).unwrap();
+        let page = query_page_data(&mut view, Some("team"), Some(""), 2, 3);
+        assert_eq!(page["total"], 7);
+        assert_eq!(page["offset"], 2);
+        assert_eq!(page["items"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn wheel_presets_and_grants_validation() {
+        let cleaned =
+            validate_wheel_presets(&["".into(), "team".into(), "  ".into(), "info".into()])
+                .unwrap();
+        assert_eq!(cleaned, vec!["team", "info"]);
+        assert!(validate_wheel_presets(&["a".into(), "a".into()]).is_err());
+        assert!(
+            validate_wheel_presets(&[
+                "1".into(),
+                "2".into(),
+                "3".into(),
+                "4".into(),
+                "5".into(),
+                "6".into(),
+                "7".into(),
+            ])
+            .is_err()
+        );
+        let ok_grants = parse_grants(&json!({
+            "grants": [true, false, false, false, false, false, false, false, false, false]
+        }))
+        .unwrap();
+        assert!(ok_grants[0] && !ok_grants[1]);
+        assert!(parse_grants(&json!({"grants": [true]})).is_err());
+    }
+
+    #[test]
+    fn revision_verification_rejects_stale_or_invalid_values() {
+        assert!(verify_revision(5, &json!({})).is_ok());
+        assert!(verify_revision(5, &json!({"revision": 5})).is_ok());
+        assert!(verify_revision(5, &json!({"revision": 4})).is_err());
+        assert!(verify_revision(5, &json!({"revision": "5"})).is_err());
+    }
+}

@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #E7E3DB;
+  --color-paper: #F6F4EF;
+  --color-surface: #FFFFFF;
+  --color-surface-hover: #EFECE5;
+  --color-ink: #111822;
+  --color-ink-soft: #2D3947;
+  --color-muted: #64707D;
+  --color-hairline: rgba(17, 24, 34, 0.09);
+  --color-hairline-strong: rgba(17, 24, 34, 0.18);
+  --color-rule: #18222D;
+  --color-valorant: #FF4655;
+  --color-valorant-dark: #E13242;
+  --color-ready: #10B981;
+  --color-ready-ink: #047857;
+  --color-amber: #D97706;
+  --font-sans: "Microsoft YaHei UI", "Segoe UI Variable", system-ui, -apple-system, sans-serif;
+  --font-display: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Microsoft YaHei UI", sans-serif;
+}
+
+@layer base {
+  html, body, #app {
+    height: 100%;
+    width: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    user-select: none;
+  }
+
+  input, textarea, select, [data-selectable="true"] {
+    user-select: text;
+  }
+
+  :focus-visible {
+    outline: 1.5px solid var(--color-ink);
+    outline-offset: 1px;
+  }
+}
+
+@layer components {
+  .card-elevated {
+    background-color: var(--color-surface);
+    border: 1px solid rgba(17, 24, 34, 0.10);
+    box-shadow: 0 1px 2px rgba(17, 24, 34, 0.04), 0 4px 14px rgba(17, 24, 34, 0.03);
+  }
+
+  .keycap {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 3px;
+    border: 1px solid rgba(17, 24, 34, 0.18);
+    border-bottom-width: 2px;
+    background: linear-gradient(180deg, #FFFFFF 0%, #F1EFE9 100%);
+    padding: 1px 6px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-ink);
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.editorial-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.editorial-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.editorial-scroll::-webkit-scrollbar-thumb {
+  background: rgba(17, 24, 34, 0.18);
+  border-radius: 999px;
+}
+
+.editorial-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(17, 24, 34, 0.32);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

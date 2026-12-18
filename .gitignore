@@ -5,9 +5,15 @@ build/
 dist/
 *.spec
 /data/
+/logs/
 /artifacts/
+/target/
+rust-data/
+rust-logs/
 /.tools/
 /scripts/local/
 /LICENSE.draft.md
 /docs/LICENSE.draft.md
 /VALORANT_反嘴臭语录.txt
+/webui/node_modules/
+/webui/dist/

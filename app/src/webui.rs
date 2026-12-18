@@ -1,0 +1,298 @@
+//! On-demand WebView2 subprocess (`vtt-preview.exe --ui`).
+mod assets;
+
+use serde_json::{Value, json};
+use std::{env, path::PathBuf, thread, time::Duration};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    platform::windows::WindowExtWindows,
+    window::WindowBuilder,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::windows::named_pipe::ClientOptions,
+    runtime,
+    sync::mpsc as tokio_mpsc,
+};
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    Graphics::Dwm::{
+        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    },
+    System::LibraryLoader::GetModuleHandleW,
+    UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, LoadIconW, SendMessageW, WM_SETICON},
+};
+use windows::core::PCWSTR;
+use wry::{ScrollBarStyle, Theme, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const LIMIT: usize = 2 * 1024 * 1024;
+
+#[derive(Debug)]
+enum UserEvent {
+    Ipc(String),
+    Eval(String),
+    Focus { search: bool },
+    RevealFallback,
+    Quit,
+}
+
+fn webview_data_dir() -> PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir)
+        .join("ValorantToxicTamer")
+        .join("webview2")
+}
+
+fn apply_windows_chrome(hwnd_raw: isize) {
+    let hwnd = HWND(hwnd_raw as _);
+    unsafe {
+        let dark: i32 = 0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const dark).cast(),
+            size_of::<i32>() as u32,
+        );
+        let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const corner).cast(),
+            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+        if let Ok(module) = GetModuleHandleW(None)
+            && let Ok(icon) = LoadIconW(
+                Some(windows::Win32::Foundation::HINSTANCE(module.0)),
+                PCWSTR(1 as _),
+            )
+        {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_BIG as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_SMALL as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
+        }
+    }
+}
+
+fn start_pipe_client(
+    pipe_name: String,
+    token: String,
+    proxy: tao::event_loop::EventLoopProxy<UserEvent>,
+) -> tokio_mpsc::UnboundedSender<String> {
+    let (tx, mut rx) = tokio_mpsc::unbounded_channel::<String>();
+    thread::Builder::new()
+        .name("vtt-ui-pipe".into())
+        .spawn(move || {
+            let Ok(rt) = runtime::Builder::new_current_thread().enable_all().build() else {
+                let _ = proxy.send_event(UserEvent::Quit);
+                return;
+            };
+            rt.block_on(async move {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+                let client = loop {
+                    match ClientOptions::new().open(&pipe_name) {
+                        Ok(c) => break c,
+                        Err(_) if tokio::time::Instant::now() < deadline => {
+                            tokio::time::sleep(Duration::from_millis(15)).await;
+                        }
+                        Err(_) => {
+                            let _ = proxy.send_event(UserEvent::Quit);
+                            return;
+                        }
+                    }
+                };
+                let (read_half, mut write_half) = tokio::io::split(client);
+                let hello = format!("{}\n", json!({ "hello": token }));
+                if write_half.write_all(hello.as_bytes()).await.is_err() {
+                    let _ = proxy.send_event(UserEvent::Quit);
+                    return;
+                }
+                let writer = tokio::spawn(async move {
+                    while let Some(line) = rx.recv().await {
+                        if write_half.write_all(line.as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+                let mut reader = BufReader::new(read_half);
+                loop {
+                    let mut buf = Vec::new();
+                    let ok = (&mut reader)
+                        .take(LIMIT as u64)
+                        .read_until(b'\n', &mut buf)
+                        .await
+                        .unwrap_or(0);
+                    if ok == 0 || buf.pop() != Some(b'\n') {
+                        break;
+                    }
+                    let Ok(line_str) = String::from_utf8(buf) else {
+                        continue;
+                    };
+                    let Ok(val) = serde_json::from_str::<Value>(&line_str) else {
+                        continue;
+                    };
+                    if val.get("id").is_some() {
+                        let _ = proxy.send_event(UserEvent::Eval(format!(
+                            "window.__vttBridge&&window.__vttBridge.onMessage({line_str});"
+                        )));
+                        continue;
+                    }
+                    match val.get("event").and_then(Value::as_str) {
+                        Some("shutdown") => {
+                            let _ = proxy.send_event(UserEvent::Quit);
+                            break;
+                        }
+                        Some("focus") => {
+                            let search =
+                                val.get("search").and_then(Value::as_bool).unwrap_or(false);
+                            let _ = proxy.send_event(UserEvent::Focus { search });
+                        }
+                        _ => {
+                            let _ = proxy.send_event(UserEvent::Eval(format!(
+                                "window.__vttBridge&&window.__vttBridge.onEvent({line_str});"
+                            )));
+                        }
+                    }
+                }
+                writer.abort();
+                let _ = proxy.send_event(UserEvent::Quit);
+            });
+        })
+        .expect("spawn pipe client");
+    tx
+}
+
+pub fn run() -> Result<()> {
+    let pipe = env::var("VTT_UI_PIPE").map_err(|_| "缺少 VTT_UI_PIPE")?;
+    let token = env::var("VTT_UI_TOKEN").map_err(|_| "缺少 VTT_UI_TOKEN")?;
+    let initial_focus_search = env::var("VTT_UI_FOCUS_SEARCH").ok().as_deref() == Some("1");
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let pipe_tx = start_pipe_client(pipe, token, proxy.clone());
+
+    let window = WindowBuilder::new()
+        .with_title("ValorantToxicTamer")
+        .with_inner_size(LogicalSize::new(1180.0, 760.0))
+        .with_min_inner_size(LogicalSize::new(880.0, 620.0))
+        .with_decorations(false)
+        .with_resizable(true)
+        .with_visible(false)
+        .build(&event_loop)?;
+
+    apply_windows_chrome(window.hwnd());
+
+    let mut web_context = WebContext::new(Some(webview_data_dir()));
+    let url = env::var("VTT_UI_DEV_URL").unwrap_or_else(|_| "vtt://localhost/".into());
+    let devtools = cfg!(debug_assertions) || env::var_os("VTT_UI_DEV_URL").is_some();
+
+    let ipc_proxy = proxy.clone();
+    let webview = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_theme(Theme::Light)
+        .with_background_color((231, 227, 219, 255))
+        .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
+        .with_https_scheme(true)
+        .with_custom_protocol("vtt".into(), |_id, req| assets::serve(req.uri().path()))
+        .with_url(&url)
+        .with_devtools(devtools)
+        .with_ipc_handler(move |req| {
+            let _ = ipc_proxy.send_event(UserEvent::Ipc(req.into_body()));
+        })
+        .build(&window)?;
+
+    let fallback_proxy = proxy;
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(1500));
+        let _ = fallback_proxy.send_event(UserEvent::RevealFallback);
+    });
+
+    let mut revealed = false;
+    let mut pending_focus_search = initial_focus_search;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::Quit) => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::RevealFallback) => {
+                if !revealed {
+                    revealed = true;
+                    window.set_visible(true);
+                    window.set_focus();
+                }
+            }
+            Event::UserEvent(UserEvent::Focus { search }) => {
+                if !revealed {
+                    revealed = true;
+                    window.set_visible(true);
+                }
+                if window.is_minimized() {
+                    window.set_minimized(false);
+                }
+                window.set_focus();
+                if search {
+                    let _ = webview.evaluate_script(
+                        "window.__vttBridge&&window.__vttBridge.onEvent({\"event\":\"focus_search\"});",
+                    );
+                }
+            }
+            Event::UserEvent(UserEvent::Eval(js)) => {
+                let _ = webview.evaluate_script(&js);
+            }
+            Event::UserEvent(UserEvent::Ipc(raw)) => {
+                let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+                    return;
+                };
+                if let Some(cmd) = val.get("window").and_then(Value::as_str) {
+                    match cmd {
+                        "ready" => {
+                            if !revealed {
+                                revealed = true;
+                                window.set_visible(true);
+                                window.set_focus();
+                            }
+                            if pending_focus_search {
+                                pending_focus_search = false;
+                                let _ = webview.evaluate_script(
+                                    "window.__vttBridge&&window.__vttBridge.onEvent({\"event\":\"focus_search\"});",
+                                );
+                            }
+                        }
+                        "drag" => {
+                            let _ = window.drag_window();
+                        }
+                        "minimize" => window.set_minimized(true),
+                        "toggle_maximize" => window.set_maximized(!window.is_maximized()),
+                        "close" => *control_flow = ControlFlow::Exit,
+                        _ => (),
+                    }
+                    return;
+                }
+                let mut line = raw;
+                line.push('\n');
+                let _ = pipe_tx.send(line);
+            }
+            _ => (),
+        }
+    });
+}

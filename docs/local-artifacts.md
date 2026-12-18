@@ -1,6 +1,6 @@
 # 本地产物管理
 
-应用源码位于 `valorant_toxic_tamer/`，自动测试位于 `tests/`，构建和性能检查脚本位于 `scripts/`。以下约定用于整理本地工作文件，不改变应用启动、数据存储或发布流程。
+应用源码位于 `app/`、`crates/` 与 `webui/`，构建和验证脚本位于 `scripts/`。以下约定用于整理本地工作文件，不改变应用启动、数据存储或发布流程。
 
 ## 目录职责
 
@@ -26,12 +26,8 @@
 
 ## 当前入口
 
-- 性能检查继续使用 `scripts/performance_baseline.py`，默认输出到 `artifacts/performance/`。
-- `tests/native_smoke.py`、`tests/hotkey_delivery_probe.py` 输出到 `artifacts/checks/`。
-- `tests/test_windows_ui.py` 的示例截图输出到 `artifacts/screenshots/`。
-- `tests/ui_preview.py` 输出到 `artifacts/screenshots/ui-redesign/`。
+- 完整检查、构建与安装包验证使用 `.\scripts\build.ps1 -Check`，性能探针可通过 `-Probe` 输出到 `artifacts/performance/`。
 - 本地发布 CLI 入口为 `scripts/local/release/run_release_cli.py`，同目录的 `release_env.py` 使用 `.tools/` 中的便携 GitHub CLI。它只在明确执行命令时使用已有认证环境。
-- `scripts/local/diagnostics/read_process_modules.py`、`sample_live_memory.py` 的输出位于 `artifacts/checks/processes/`。前者接受目标 PID，后者采样本仓库 `dist/` 中正在运行的应用。
 
 旧脚本可能绑定已经删除的 EXE、旧模块接口、旧产物路径或历史发布版本。归档保留其原始内容作为记录，不作为当前发布或检查入口；重新使用前应逐项检查。历史 JSON、日志中记录的原路径也保持原样。
 
