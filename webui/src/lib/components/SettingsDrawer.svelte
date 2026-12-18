@@ -30,6 +30,7 @@
   let fontSize = $state(13);
   let startHidden = $state(false);
   let autostart = $state(false);
+  let autoEnableHotkeys = $state(false);
   let hotkeysEnabled = $state(false);
   let dataDir = $state('');
 
@@ -51,6 +52,7 @@
       fontSize = s.font_size;
       startHidden = s.start_hidden;
       autostart = s.autostart;
+      autoEnableHotkeys = s.auto_enable_hotkeys;
       hotkeysEnabled = s.hotkeys_enabled;
       dataDir = s.data_dir;
     } catch (err) {
@@ -78,6 +80,7 @@
         font_size: Number(fontSize),
         start_hidden: startHidden,
         autostart,
+        auto_enable_hotkeys: autoEnableHotkeys,
         hotkeys_enabled: hotkeysEnabled,
       });
       await onSaved();
@@ -211,15 +214,32 @@
           <div class="card-elevated divide-y divide-hairline rounded-[6px] px-4">
             <div class="flex items-center justify-between py-3">
               <div>
-                <div class="text-xs font-semibold text-ink">本次运行启用游戏发送快捷键</div>
+                <div class="text-xs font-semibold text-ink">启用游戏发送快捷键</div>
                 <div class="mt-0.5 text-[11px] text-muted">
                   无畏契约在前台时生效；按前请确认聊天框关闭并松开修饰键
                 </div>
               </div>
               <ToggleSwitch
                 checked={hotkeysEnabled}
-                ariaLabel="本次运行启用游戏发送快捷键"
+                ariaLabel="启用游戏发送快捷键"
                 onchange={(v) => (hotkeysEnabled = v)}
+              />
+            </div>
+
+            <div class="flex items-center justify-between py-3">
+              <div>
+                <div class="text-xs font-semibold text-ink">启动软件自动开启发送快捷键</div>
+                <div class="mt-0.5 text-[11px] text-muted">
+                  首次安装默认关闭；开启后以后运行软件将自动启用发送快捷键
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={autoEnableHotkeys}
+                ariaLabel="启动软件自动开启发送快捷键"
+                onchange={(v) => {
+                  autoEnableHotkeys = v;
+                  if (v) hotkeysEnabled = true;
+                }}
               />
             </div>
 

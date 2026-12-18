@@ -701,11 +701,12 @@ fn create_with_log(
             icon,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
         };
-        if let Some(local) = &app.local {
+        if let Some(dir) = app.local.as_ref().map(|local| local.dir.clone()) {
             if app.tray.is_none() {
                 app.journal.event("tray", "注册失败");
             }
-            match crate::mcp::Service::restore(hwnd, &local.dir) {
+            app.restore_hotkeys(hwnd);
+            match crate::mcp::Service::restore(hwnd, &dir) {
                 Ok(Some(service)) => {
                     app.mcp = Some(service);
                     app.journal.mcp("MCP", "已恢复");

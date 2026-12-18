@@ -175,13 +175,50 @@ impl Desktop {
         local.config = config;
         self.view.status = if enabled && self.view.paused {
             "快捷键已注册，当前暂停发送。"
+        } else if enabled && local.config.auto_enable_hotkeys {
+            "已启用游戏发送，下次启动将自动开启。请确认聊天框已关闭，按快捷键前松开修饰键。"
         } else if enabled {
             "已启用游戏发送。请确认聊天框已关闭，按快捷键前松开修饰键。"
+        } else if local.config.auto_enable_hotkeys {
+            "设置已保存，当前未启用发送（下次启动将自动开启）。"
         } else {
             "设置已保存，游戏发送未启用。"
         }
         .into();
         Ok(())
+    }
+
+    pub(super) fn restore_hotkeys(&mut self, hwnd: HWND) {
+        let Some(local) = self.local.as_mut() else {
+            return;
+        };
+        if !local.config.auto_enable_hotkeys {
+            return;
+        }
+        let config = local.config.clone();
+        let listen = local.wheel.enabled;
+        let listener = match overlay::Listener::prepare(hwnd, listen && self.listener.is_none()) {
+            Ok(listener) => listener,
+            Err(err) => {
+                self.journal.event("hotkeys", "启动自动启用失败");
+                self.view.status = format!("启动时自动启用发送快捷键失败，请检查设置。{err}");
+                return;
+            }
+        };
+        if let Err(err) = local.hotkeys.configure(hwnd, &config, true, || Ok(())) {
+            self.journal.event("hotkeys", "启动自动启用失败");
+            self.view.status = format!("启动时自动启用发送快捷键失败：{err}");
+            return;
+        }
+        self.journal.event("hotkeys", "启动已自动注册");
+        if let Some(listener) = listener {
+            self.listener = Some(listener);
+        }
+        self.view.keys = format!("队伍 {}  /  全体 {}", config.team_hotkey, config.all_hotkey);
+        self.view.enabled = true;
+        self.view.paused = self.sender.paused();
+        self.view.status =
+            "已自动启用游戏发送快捷键。请确认聊天框已关闭，按快捷键前松开修饰键。".into();
     }
 
     pub fn set_presets(&mut self, hwnd: HWND, settings: WheelSettings) -> Result<()> {
@@ -219,6 +256,60 @@ impl Desktop {
             "已关闭浮动轮盘，切回全部消息。"
         }
         .into();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_F1,
+    };
+
+    #[test]
+    #[ignore = "requires an interactive desktop with spare F-keys"]
+    fn startup_auto_enable_hotkeys() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (view, local) = Local::open(dir.path().into())?;
+        let mut free = Vec::new();
+        for i in (1..=11).rev() {
+            let vk = VK_F1.0 as u32 + i - 1;
+            unsafe {
+                if RegisterHotKey(None, 0x3120, MOD_NOREPEAT, vk).is_ok() {
+                    let _ = UnregisterHotKey(None, 0x3120);
+                    free.push(format!("F{i}"));
+                    if free.len() == 2 {
+                        break;
+                    }
+                }
+            }
+        }
+        assert_eq!(free.len(), 2);
+        assert!(!view.enabled);
+        assert!(!local.hotkeys.enabled());
+        assert!(!local.config.auto_enable_hotkeys);
+        let mut cfg = local.config.clone();
+        cfg.team_hotkey = free[0].clone();
+        cfg.all_hotkey = free[1].clone();
+        cfg.auto_enable_hotkeys = true;
+        save_settings(&local.dir.join("config.json"), &cfg)?;
+        drop((view, local));
+
+        let (view, local) = Local::open(dir.path().into())?;
+        let hwnd = create(view, Some(local))?;
+        access(|app| {
+            let local = app.local.as_ref().unwrap();
+            assert!(local.config.auto_enable_hotkeys);
+            assert!(app.view.enabled);
+            assert!(local.hotkeys.enabled());
+            assert!(app.view.keys.contains(&free[0]));
+            assert!(app.view.keys.contains(&free[1]));
+        });
+        unsafe {
+            DestroyWindow(hwnd)?;
+        }
+        DESKTOP.with(|state| state.borrow_mut().take());
         Ok(())
     }
 }

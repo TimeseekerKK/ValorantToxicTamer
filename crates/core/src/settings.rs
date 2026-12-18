@@ -10,6 +10,8 @@ pub struct Settings {
     pub cooldown: f64,
     pub start_hidden: bool,
     pub autostart: bool,
+    #[serde(default)]
+    pub auto_enable_hotkeys: bool,
     #[serde(default = "default_size")]
     pub font_size: u8,
     #[serde(default, rename = "category_mode", skip_serializing)]
@@ -27,6 +29,7 @@ impl Default for Settings {
             cooldown: 0.5,
             start_hidden: true,
             autostart: false,
+            auto_enable_hotkeys: false,
             font_size: 13,
             _category_mode: None,
         }

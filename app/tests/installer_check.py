@@ -74,7 +74,9 @@ def check(version):
         assert snapshot(source) == original
         assert not (base / "mcp.json").exists()
         assert (base / "messages.json").read_bytes() == (source / "messages.json").read_bytes()
-        assert json.loads((base / "config.json").read_bytes()) == dict(config, autostart=False)
+        assert json.loads((base / "config.json").read_bytes()) == dict(
+            config, autostart=False, auto_enable_hotkeys=False
+        )
         run(exe, "--import-data", source, fail=True)
         assert snapshot(source) == original
 

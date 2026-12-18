@@ -255,6 +255,7 @@ fn init(hwnd: HWND, editor: Editor, app: &Desktop) -> Result<()> {
                 check(hwnd, 14, cfg.start_hidden);
                 check(hwnd, 16, cfg.autostart);
                 check(hwnd, 15, local.hotkeys.enabled());
+                check(hwnd, 23, cfg.auto_enable_hotkeys);
             }
             Editor::Wheel => {
                 check(hwnd, 14, local.wheel.enabled);
@@ -325,6 +326,7 @@ fn apply(hwnd: HWND, owner: HWND, app: &mut Desktop, editor: Editor, action: usi
             cfg.font_size = (chosen(hwnd, 13)? + 9) as u8;
             cfg.start_hidden = checked(hwnd, 14);
             cfg.autostart = checked(hwnd, 16);
+            cfg.auto_enable_hotkeys = checked(hwnd, 23);
             cfg.validate()?;
             app.configure(owner, cfg, checked(hwnd, 15))
         }
@@ -584,6 +586,11 @@ pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, _: LP
                     SendMessageW(path, WM_COPY, None, None);
                 }
             }
+            WM_COMMAND if w.0 == 23 && matches!(editor, Editor::Settings) => {
+                if checked(hwnd, 23) {
+                    check(hwnd, 15, true);
+                }
+            }
             WM_COMMAND if w.0 == 17 && matches!(editor, Editor::Settings) => {
                 let Ok(owner) = GetParent(hwnd) else { return 0 };
                 let Ok(module) = GetModuleHandleW(None) else {
@@ -685,11 +692,13 @@ mod tests {
         assert_eq!(access(|app| app.view.rows.len()), Some(0));
         exercise(owner, Editor::Settings, |d| unsafe {
             assert!(!checked(d, 15));
+            assert!(!checked(d, 23));
             select(d, 11, 5);
             select(d, 12, 6);
             select(d, 13, 5);
             SetDlgItemTextW(d, 10, w!("0.6")).unwrap();
             check(d, 14, true);
+            check(d, 23, true);
         })?;
         assert!(exercise(owner, Editor::Settings, |d| select(d, 11, 6)).is_err());
         exercise(owner, Editor::Wheel, |d| {
@@ -711,6 +720,7 @@ mod tests {
         assert_eq!(local.config.all_hotkey, "F7");
         assert_eq!(local.config.cooldown, 0.6);
         assert!(local.config.start_hidden);
+        assert!(local.config.auto_enable_hotkeys);
         assert_eq!(view.font_size, 14);
         assert_eq!(
             local.wheel.categories,
