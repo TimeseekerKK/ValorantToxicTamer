@@ -9,9 +9,10 @@
     paused: boolean;
     sidebarOpen: boolean;
     onToggleSidebar: () => void;
+    onOpenUpdate: () => void;
   }
 
-  let { version, local, enabled, paused, sidebarOpen, onToggleSidebar }: Props = $props();
+  let { version, local, enabled, paused, sidebarOpen, onToggleSidebar, onOpenUpdate }: Props = $props();
 
   let statusMeta = $derived.by(() => {
     if (!local) {
@@ -89,9 +90,21 @@
       ValorantToxicTamer
     </span>
 
-    <span class="rounded-[3px] border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted">
-      {version}
-    </span>
+    {#if local}
+      <button
+        type="button"
+        onclick={onOpenUpdate}
+        title="检查更新"
+        aria-label="检查更新"
+        class="cursor-pointer rounded-[3px] border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted transition-colors hover:border-ink/35 hover:bg-surface-hover hover:text-ink active:scale-95"
+      >
+        v{version}
+      </button>
+    {:else}
+      <span class="rounded-[3px] border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted">
+        v{version}
+      </span>
+    {/if}
 
     <div class="ml-1 flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium {statusMeta.pill}">
       <span class="relative flex h-1.5 w-1.5">

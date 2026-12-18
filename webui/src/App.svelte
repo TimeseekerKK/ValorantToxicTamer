@@ -98,7 +98,12 @@
       } else if (ev.event === 'focus_search') {
         focusSearchTick++;
       } else if (ev.event === 'open_panel' && ev.panel) {
-        if (ev.panel === 'settings' || ev.panel === 'wheel' || ev.panel === 'mcp') {
+        if (
+          ev.panel === 'settings' ||
+          ev.panel === 'wheel' ||
+          ev.panel === 'mcp' ||
+          ev.panel === 'update'
+        ) {
           openPanel(ev.panel);
         }
       }
@@ -173,12 +178,13 @@
 
 <div class="flex h-full w-full flex-col overflow-hidden border border-hairline-strong bg-canvas text-ink">
   <TitleBar
-    version={snap?.version ?? '3.0.0'}
+    version={snap?.version ?? '3.0.1'}
     local={snap?.local ?? false}
     enabled={snap?.enabled ?? false}
     paused={snap?.paused ?? false}
     {sidebarOpen}
     onToggleSidebar={() => (sidebarOpen = !sidebarOpen)}
+    onOpenUpdate={() => openPanel('update')}
   />
 
   {#if toastError}
@@ -205,7 +211,6 @@
           onOpenMcp={() => openPanel('mcp')}
           onOpenSettings={() => openPanel('settings')}
           onOpenImportTxt={() => openPanel('import')}
-          onOpenUpdate={() => openPanel('update')}
           onOpenClear={() => (clearModalOpen = true)}
           onOpenNative={(target) => void openNative(target)}
         />
@@ -307,9 +312,11 @@
 
     <SettingsDrawer
       open={settingsDrawerOpen}
+      version={snap.version}
       onClose={() => (settingsDrawerOpen = false)}
       onSaved={loadSnapshot}
       onOpenMcp={() => openPanel('mcp')}
+      onOpenUpdate={() => openPanel('update')}
     />
 
     <WheelPresetsDrawer

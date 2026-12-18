@@ -17,7 +17,6 @@
     onOpenMcp: () => void;
     onOpenSettings: () => void;
     onOpenImportTxt: () => void;
-    onOpenUpdate: () => void;
     onOpenClear: () => void;
     onOpenNative: (target: string) => void;
   }
@@ -36,7 +35,6 @@
     onOpenMcp,
     onOpenSettings,
     onOpenImportTxt,
-    onOpenUpdate,
     onOpenClear,
     onOpenNative,
   }: Props = $props();
@@ -158,16 +156,6 @@
                 {label}
               </button>
             {/each}
-            <button
-              type="button"
-              onclick={() => {
-                fileMenuOpen = false;
-                onOpenUpdate();
-              }}
-              class="flex w-full items-center px-3 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface-hover"
-            >
-              检查更新…
-            </button>
             <div class="my-1 border-t border-hairline"></div>
             <button
               type="button"

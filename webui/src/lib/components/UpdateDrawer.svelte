@@ -25,6 +25,7 @@
 
   $effect(() => {
     if (open) {
+      error = '';
       confirmInstall = false;
       void fetchState();
       return () => {
@@ -112,6 +113,12 @@
     onClose();
   }
 
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
   let progressPct = $derived.by(() => {
     if (!updateState || !updateState.expected) return 0;
     return Math.min(100, Math.round((updateState.received * 100) / updateState.expected));
@@ -137,7 +144,7 @@
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
         <div>
           <h2 class="text-sm font-bold text-ink">检查更新</h2>
-          <p class="mt-0.5 text-[11px] text-muted">仅更新主程序；保留消息、设置和旧版 EXE</p>
+          <p class="mt-0.5 text-[11px] text-muted">下载并校验官方安装包；升级时保留个人数据目录</p>
         </div>
         <button
           type="button"
@@ -226,7 +233,11 @@
                       ? '校验通过'
                       : updateState.phase === 'available'
                         ? '发现新版本'
-                        : '就绪'}
+                        : updateState.phase === 'up_to_date'
+                          ? '已是最新'
+                          : updateState.phase === 'error'
+                            ? '操作失败'
+                            : '就绪'}
               </span>
             </div>
 
@@ -239,7 +250,7 @@
                   ></div>
                 </div>
                 <div class="tabular flex justify-between font-mono text-[11px] text-muted">
-                  <span>{updateState.received} / {updateState.expected} 字节</span>
+                  <span>{formatBytes(updateState.received)} / {formatBytes(updateState.expected)}</span>
                   <span>{progressPct}%</span>
                 </div>
               </div>
@@ -252,7 +263,10 @@
               </div>
             {/if}
 
-            <div class="rounded-[4px] border border-hairline bg-paper/75 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink-soft">
+            <div
+              data-selectable="true"
+              class="rounded-[4px] border border-hairline bg-paper/75 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink-soft select-text"
+            >
               {#if updateState.verified}
                 <div class="mb-1.5 flex items-center gap-1.5 font-sans text-xs font-semibold text-ready-ink">
                   <ShieldCheck class="h-4 w-4" />
@@ -260,9 +274,19 @@
                 </div>
                 选择「启动安装向导」后会关闭本程序并运行安装程序，重启后需重新启用发送。
               {:else if updateState.available}
-                版本：{updateState.available.version}（{updateState.available.size} 字节）
+                版本：{updateState.available.version}（{updateState.available.size !== undefined
+                  ? `${formatBytes(updateState.available.size)}，${updateState.available.size.toLocaleString()} 字节`
+                  : '未知大小'}）
                 {'\n'}地址：{updateState.available.url}
                 {'\n'}SHA-256：{updateState.available.digest}
+              {:else if updateState.phase === 'up_to_date'}
+                <div class="flex items-center gap-1.5 font-sans text-xs font-semibold text-ready-ink">
+                  <ShieldCheck class="h-4 w-4" />
+                  <span>{updateState.message}</span>
+                </div>
+              {:else if updateState.phase === 'error'}
+                检查或下载未完成，请查看下方错误信息后重试。
+                {'\n'}{updateState.feed}
               {:else}
                 {updateState.message}
               {/if}
