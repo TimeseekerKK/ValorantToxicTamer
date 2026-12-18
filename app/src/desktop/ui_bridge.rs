@@ -567,6 +567,19 @@ pub(super) fn run_deferred_native(hwnd: HWND, id: usize) {
     management::run(hwnd, action);
 }
 
+fn verify_revision(current: u64, params: &Value) -> Result<()> {
+    let Some(raw) = params.get("revision") else {
+        return Ok(());
+    };
+    let Some(expected) = raw.as_u64() else {
+        return Err("无效的消息库版本".into());
+    };
+    if expected != current {
+        return Err("消息库已更新，请重新确认后再操作。".into());
+    }
+    Ok(())
+}
+
 fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> Value {
     let ok = |result: Value| json!({"ok": true, "result": result});
     let err = |msg: &str| json!({"ok": false, "error": msg});
@@ -612,6 +625,9 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             }
         }
         "update_message" => {
+            if let Err(e) = verify_revision(app.view.session.revision(), params) {
+                return err(&e.to_string());
+            }
             let Some(row) = params
                 .get("row")
                 .and_then(Value::as_u64)
@@ -638,6 +654,9 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             }
         }
         "delete_messages" => {
+            if let Err(e) = verify_revision(app.view.session.revision(), params) {
+                return err(&e.to_string());
+            }
             let rows: Vec<usize> = params
                 .get("rows")
                 .and_then(Value::as_array)
@@ -657,6 +676,9 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             }
         }
         "move_messages" => {
+            if let Err(e) = verify_revision(app.view.session.revision(), params) {
+                return err(&e.to_string());
+            }
             let rows: Vec<usize> = params
                 .get("rows")
                 .and_then(Value::as_array)
@@ -679,6 +701,9 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             }
         }
         "swap_message" => {
+            if let Err(e) = verify_revision(app.view.session.revision(), params) {
+                return err(&e.to_string());
+            }
             let Some(row) = params
                 .get("row")
                 .and_then(Value::as_u64)
@@ -1082,5 +1107,13 @@ mod tests {
         .unwrap();
         assert!(ok_grants[0] && !ok_grants[1]);
         assert!(parse_grants(&json!({"grants": [true]})).is_err());
+    }
+
+    #[test]
+    fn revision_verification_rejects_stale_or_invalid_values() {
+        assert!(verify_revision(5, &json!({})).is_ok());
+        assert!(verify_revision(5, &json!({"revision": 5})).is_ok());
+        assert!(verify_revision(5, &json!({"revision": 4})).is_err());
+        assert!(verify_revision(5, &json!({"revision": "5"})).is_err());
     }
 }

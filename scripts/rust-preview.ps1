@@ -26,9 +26,16 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "cargo $args failed ($LASTEXITCODE)" }
     }
     if (Test-Path -LiteralPath 'webui/package.json') {
+        if (!(Get-Command pnpm -ErrorAction SilentlyContinue)) {
+            throw 'pnpm is required to build webui/. Install Node.js and pnpm before running rust-preview.ps1.'
+        }
         if (!(Test-Path -LiteralPath 'webui/node_modules')) {
             & pnpm --dir webui install --frozen-lockfile
             if ($LASTEXITCODE -ne 0) { throw "pnpm install failed ($LASTEXITCODE)" }
+        }
+        if ($Check) {
+            & pnpm --dir webui run check
+            if ($LASTEXITCODE -ne 0) { throw "pnpm check failed ($LASTEXITCODE)" }
         }
         & pnpm --dir webui build
         if ($LASTEXITCODE -ne 0) { throw "pnpm build failed ($LASTEXITCODE)" }

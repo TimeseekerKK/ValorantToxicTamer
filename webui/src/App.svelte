@@ -22,22 +22,49 @@
 
   let msgDrawerOpen = $state(false);
   let editingItem = $state<PreviewItem | null>(null);
+  let editingRevision = $state<number | null>(null);
   let catDrawerOpen = $state(false);
   let settingsDrawerOpen = $state(false);
   let wheelDrawerOpen = $state(false);
   let mcpDrawerOpen = $state(false);
   let deleteItems = $state<PreviewItem[]>([]);
+  let deleteRevision = $state<number | null>(null);
   let toastError = $state('');
   let querySeq = 0;
 
+  function formatError(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
+  }
+
+  function invalidateStaleRowUi() {
+    const hadEditing = msgDrawerOpen && editingItem !== null;
+    const hadDelete = deleteItems.length > 0;
+    if (hadEditing) {
+      msgDrawerOpen = false;
+      editingItem = null;
+      editingRevision = null;
+    }
+    if (hadDelete) {
+      deleteItems = [];
+      deleteRevision = null;
+    }
+    if (hadEditing || hadDelete) {
+      toastError = '消息库已被其他操作更新，已关闭当前编辑或删除确认，请重新选择。';
+    }
+  }
+
   async function loadSnapshot() {
     try {
+      const prevRevision = snap?.revision;
       const next = await rpc<Snapshot>('get_snapshot');
       snap = next;
       filter = next.filter;
       query = next.query;
+      if (prevRevision !== undefined && next.revision !== prevRevision) {
+        invalidateStaleRowUi();
+      }
     } catch (err) {
-      toastError = err instanceof Error ? err.message : String(err);
+      toastError = formatError(err);
     }
   }
 
@@ -55,34 +82,68 @@
     return unsub;
   });
 
-  async function callAndSync(method: string, params: Record<string, unknown> = {}) {
+  async function callAndSync(
+    method: string,
+    params: Record<string, unknown> = {},
+    rethrow = false,
+  ) {
     toastError = '';
-    const next = await rpc<Snapshot>(method, params);
-    snap = next;
-    filter = next.filter;
-    query = next.query;
+    try {
+      const next = await rpc<Snapshot>(method, params);
+      snap = next;
+      filter = next.filter;
+      query = next.query;
+    } catch (err) {
+      if (rethrow) {
+        void loadSnapshot();
+        throw err;
+      }
+      toastError = formatError(err);
+      void loadSnapshot();
+    }
   }
 
   async function handleFilterChange(nextFilter: string) {
     const seq = ++querySeq;
     filter = nextFilter;
-    await rpc('query_page', { filter: nextFilter, query, offset: 0, limit: 1 });
-    const next = await rpc<Snapshot>('get_snapshot');
-    if (seq !== querySeq) return;
-    snap = next;
-    filter = next.filter;
-    query = next.query;
+    try {
+      await rpc('query_page', { filter: nextFilter, query, offset: 0, limit: 1 });
+      const next = await rpc<Snapshot>('get_snapshot');
+      if (seq !== querySeq) return;
+      snap = next;
+      filter = next.filter;
+      query = next.query;
+    } catch (err) {
+      if (seq === querySeq) {
+        toastError = formatError(err);
+      }
+    }
   }
 
   async function handleQueryChange(nextQuery: string) {
     const seq = ++querySeq;
     query = nextQuery;
-    await rpc('query_page', { filter, query: nextQuery, offset: 0, limit: 1 });
-    const next = await rpc<Snapshot>('get_snapshot');
-    if (seq !== querySeq) return;
-    snap = next;
-    filter = next.filter;
-    query = next.query;
+    try {
+      await rpc('query_page', { filter, query: nextQuery, offset: 0, limit: 1 });
+      const next = await rpc<Snapshot>('get_snapshot');
+      if (seq !== querySeq) return;
+      snap = next;
+      filter = next.filter;
+      query = next.query;
+    } catch (err) {
+      if (seq === querySeq) {
+        toastError = formatError(err);
+      }
+    }
+  }
+
+  async function openNative(target: string) {
+    toastError = '';
+    try {
+      await rpc('open_native', { target });
+    } catch (err) {
+      toastError = formatError(err);
+    }
   }
 </script>
 
@@ -119,7 +180,7 @@
           onOpenWheelPresets={() => (wheelDrawerOpen = true)}
           onOpenMcp={() => (mcpDrawerOpen = true)}
           onOpenSettings={() => (settingsDrawerOpen = true)}
-          onOpenNative={(target) => void rpc('open_native', { target })}
+          onOpenNative={(target) => void openNative(target)}
         />
       {/if}
 
@@ -138,15 +199,23 @@
         onQueryChange={(q) => void handleQueryChange(q)}
         onAddMessage={() => {
           editingItem = null;
+          editingRevision = null;
           msgDrawerOpen = true;
         }}
         onEditMessage={(item) => {
           editingItem = item;
+          editingRevision = snap?.revision ?? null;
           msgDrawerOpen = true;
         }}
-        onDeleteRows={(items) => (deleteItems = items)}
-        onMoveRows={(rows, category) => callAndSync('move_messages', { rows, category })}
-        onSwapRow={(row, direction) => callAndSync('swap_message', { row, direction })}
+        onDeleteRows={(items) => {
+          deleteItems = items;
+          deleteRevision = snap?.revision ?? null;
+        }}
+        onMoveRows={(rows, category) =>
+          callAndSync('move_messages', { rows, category, revision: snap?.revision })}
+        onSwapRow={(row, direction) =>
+          callAndSync('swap_message', { row, direction, revision: snap?.revision })}
+        onError={(msg) => (toastError = msg)}
       />
 
       <TacticalWheel
@@ -181,11 +250,21 @@
       onClose={() => (msgDrawerOpen = false)}
       onSave={(text, category, row) =>
         row === undefined
-          ? callAndSync('add_message', { text, category })
-          : callAndSync('update_message', { row, text, category })}
+          ? callAndSync('add_message', { text, category }, true)
+          : callAndSync(
+              'update_message',
+              { row, text, category, revision: editingRevision ?? snap?.revision },
+              true,
+            )}
       onDelete={(row) => {
         const item = editingItem;
-        if (item && item.row === row) deleteItems = [item];
+        const rev = editingRevision ?? snap?.revision ?? null;
+        editingItem = null;
+        editingRevision = null;
+        if (item && item.row === row) {
+          deleteItems = [item];
+          deleteRevision = rev;
+        }
       }}
     />
 
@@ -194,9 +273,9 @@
       categories={snap.categories}
       activeFilter={filter}
       onClose={() => (catDrawerOpen = false)}
-      onCreate={(name) => callAndSync('create_category', { name })}
-      onRename={(id, name) => callAndSync('rename_category', { id, name })}
-      onDelete={(id) => callAndSync('delete_category', { id })}
+      onCreate={(name) => callAndSync('create_category', { name }, true)}
+      onRename={(id, name) => callAndSync('rename_category', { id, name }, true)}
+      onDelete={(id) => callAndSync('delete_category', { id }, true)}
     />
 
     <SettingsDrawer
@@ -223,11 +302,16 @@
       open={deleteItems.length > 0}
       items={deleteItems}
       totalCount={deleteItems.length}
-      onCancel={() => (deleteItems = [])}
+      onCancel={() => {
+        deleteItems = [];
+        deleteRevision = null;
+      }}
       onConfirm={async () => {
         const rows = deleteItems.map((i) => i.row);
+        const revision = deleteRevision ?? snap?.revision;
         deleteItems = [];
-        await callAndSync('delete_messages', { rows });
+        deleteRevision = null;
+        await callAndSync('delete_messages', { rows, revision });
       }}
     />
   {:else}

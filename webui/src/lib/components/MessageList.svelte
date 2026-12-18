@@ -31,6 +31,7 @@
     onDeleteRows: (items: PreviewItem[]) => void;
     onMoveRows: (rows: number[], category: string) => Promise<void>;
     onSwapRow: (row: number, direction: 'up' | 'down') => Promise<void>;
+    onError?: (message: string) => void;
   }
 
   let {
@@ -51,6 +52,7 @@
     onDeleteRows,
     onMoveRows,
     onSwapRow,
+    onError,
   }: Props = $props();
 
   const ROW_HEIGHT = 50;
@@ -134,6 +136,11 @@
             const next = new Map(cache);
             res.items.forEach((item, idx) => next.set(res.offset + idx, item));
             cache = next;
+          })
+          .catch((err) => {
+            if (cacheVersion === expectedKey) {
+              onError?.(err instanceof Error ? err.message : String(err));
+            }
           })
           .finally(() => {
             loadingPages.delete(c);
