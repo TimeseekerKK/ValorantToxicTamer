@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Minus, Square, X, PanelLeftClose, PanelLeftOpen } from 'lucide-svelte';
+  import appIcon from '../../assets/app-icon.png';
   import { windowCmd } from '../bridge';
 
   interface Props {
@@ -80,13 +81,14 @@
       {/if}
     </button>
 
-    <div class="flex h-6 w-6 items-center justify-center rounded-[4px] bg-gradient-to-br from-[#FF5463] to-[#E13242] text-white shadow-sm">
-      <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M3 4l7.5 10.2V19L3 9.2V4zm18 0l-7.5 10.2V19L21 9.2V4z" />
-      </svg>
-    </div>
+    <img
+      src={appIcon}
+      alt="ValorantToxicTamer"
+      draggable="false"
+      class="h-6 w-6 shrink-0 rounded-[4px] object-cover shadow-sm"
+    />
 
-    <span class="font-display text-[15px] font-bold tracking-wide text-ink">
+    <span class="titlebar-trim-cap font-display text-[15px] leading-none font-bold tracking-wide text-ink">
       ValorantToxicTamer
     </span>
 
@@ -96,24 +98,24 @@
         onclick={onOpenUpdate}
         title="检查更新"
         aria-label="检查更新"
-        class="cursor-pointer rounded-[3px] border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted transition-colors hover:border-ink/35 hover:bg-surface-hover hover:text-ink active:scale-95"
+        class="inline-flex h-5 cursor-pointer items-center justify-center rounded-[3px] border border-hairline bg-surface px-1.5 font-mono text-[10px] leading-none font-medium text-muted transition-colors hover:border-ink/35 hover:bg-surface-hover hover:text-ink active:scale-95"
       >
-        v{version}
+        <span class="titlebar-trim-cap">v{version}</span>
       </button>
     {:else}
-      <span class="rounded-[3px] border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted">
-        v{version}
+      <span class="inline-flex h-5 items-center justify-center rounded-[3px] border border-hairline bg-surface px-1.5 font-mono text-[10px] leading-none font-medium text-muted">
+        <span class="titlebar-trim-cap">v{version}</span>
       </span>
     {/if}
 
-    <div class="ml-1 flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium {statusMeta.pill}">
-      <span class="relative flex h-1.5 w-1.5">
+    <div class="ml-1 inline-flex h-[22px] items-center gap-1.5 rounded-full border px-2.5 text-[11px] leading-none font-medium {statusMeta.pill}">
+      <span class="relative flex h-1.5 w-1.5 shrink-0">
         {#if statusMeta.pulse}
           <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-ready opacity-75"></span>
         {/if}
         <span class="relative inline-flex h-1.5 w-1.5 rounded-full {statusMeta.dot}"></span>
       </span>
-      <span>{statusMeta.text}</span>
+      <span class="titlebar-trim-text">{statusMeta.text}</span>
     </div>
   </div>
 
@@ -145,3 +147,21 @@
     </button>
   </div>
 </header>
+
+<style>
+  .titlebar-trim-cap {
+    text-box-trim: trim-both;
+    text-box-edge: cap alphabetic;
+  }
+
+  .titlebar-trim-text {
+    text-box-trim: trim-both;
+    text-box-edge: text;
+  }
+
+  @supports not (text-box-trim: trim-both) {
+    .titlebar-trim-cap {
+      transform: translateY(1px);
+    }
+  }
+</style>
