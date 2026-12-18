@@ -110,7 +110,7 @@ let mockMcp: McpState = {
   history: '[演示模式] 尚未产生本机 MCP 调用记录。',
 };
 
-const MOCK_VERSION = '3.1.0';
+const MOCK_VERSION = '3.1.1';
 const MOCK_FEED = 'https://timeseekerkk.github.io/ValorantToxicTamer/updates.json';
 
 function buildMockSnapshot(): Snapshot {
