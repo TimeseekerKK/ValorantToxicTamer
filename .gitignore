@@ -5,6 +5,7 @@ build/
 dist/
 *.spec
 /data/
+/logs/
 /artifacts/
 /target/
 rust-data/

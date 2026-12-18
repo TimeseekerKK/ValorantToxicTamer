@@ -55,7 +55,7 @@ impl Tray {
             hIcon: icon,
             ..Default::default()
         };
-        let tip = "ValorantToxicTamer · Rust 预览";
+        let tip = "ValorantToxicTamer";
         Self::write_tip(&mut data, tip);
         // SAFETY: Windows copies the notification structure on this call.
         if unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {

@@ -1,7 +1,7 @@
-"""Exercise the Rust preview installer in a disposable, unregistered directory."""
+"""Exercise the official installer in a disposable, unregistered directory."""
 import hashlib
-from pathlib import Path
 import json
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -9,13 +9,18 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / ".tools/InnoSetup6/ISCC.exe"
-EXE = ROOT / "dist/rust-preview/vtt-preview.exe"
+EXE = ROOT / "dist/ValorantToxicTamer.exe"
+TEST_GUID = "9F8E42B9-71FF-473F-B92B-F8851AEAA32D"
 QUIET = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOICONS"]
 
 
 def run(path, *args, fail=False):
-    result = subprocess.run([path, *args], cwd=ROOT, timeout=45,
-                            creationflags=subprocess.CREATE_NO_WINDOW)
+    result = subprocess.run(
+        [path, *args],
+        cwd=ROOT,
+        timeout=60,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
     if (result.returncode == 0) == fail:
         raise AssertionError(f"{path.name} returned {result.returncode}")
 
@@ -25,26 +30,44 @@ def snapshot(directory):
 
 
 def check(version):
-    with tempfile.TemporaryDirectory(prefix="VTT Rust 安装 ") as tmp:
+    with tempfile.TemporaryDirectory(prefix="VTT 安装测试 ") as tmp:
         stage = Path(tmp)
-        run(COMPILER, "/Q", f"/DPreviewVersion={version}", "/DIsolatedTest",
-            f"/O{stage}", "/Fsmoke", ROOT / "installer/RustPreview.iss")
+        run(
+            COMPILER,
+            "/Q",
+            f"/DAppVersion={version}",
+            f"/DAppExe={EXE}",
+            "/DTestBuild",
+            f"/DAppGuid={TEST_GUID}",
+            f"/O{stage}",
+            "/Fsmoke",
+            ROOT / "installer/ValorantToxicTamer.iss",
+        )
         setup = stage / "smoke.exe"
-        target = stage / "安装目录"
-        args = [*QUIET, f"/DIR={target}"]
-        base = target / "rust-data"
-        exe = target / EXE.name
+        target = stage / "ValorantToxicTamer"
+        args = [*QUIET, "/CURRENTUSER", f"/DIR={target}"]
+        base = target / "data"
+        exe = target / "ValorantToxicTamer.exe"
         run(setup, *args)
         assert exe.read_bytes() == EXE.read_bytes()
+        assert (target / ".vtt-install").read_text(encoding="ascii") == TEST_GUID
         assert not base.exists()
 
         source = stage / "旧程序" / "data"
         source.mkdir(parents=True)
         (source / "messages.json").write_text('["中路🙂","注意侧面"]', encoding="utf-8-sig")
-        config = dict(team_hotkey="F6", all_hotkey="F7", cooldown=0.9,
-                      start_hidden=False, autostart=True, font_size=14)
+        config = dict(
+            team_hotkey="F6",
+            all_hotkey="F7",
+            cooldown=0.9,
+            start_hidden=False,
+            autostart=True,
+            font_size=14,
+        )
         (source / "config.json").write_text(json.dumps(config), encoding="utf-8")
-        (source / "category-wheel.json").write_text('{"enabled":false,"categories":[]}', encoding="utf-8")
+        (source / "category-wheel.json").write_text(
+            '{"enabled":false,"categories":[]}', encoding="utf-8"
+        )
         (source / "mcp.json").write_text("not an importable credential", encoding="utf-8")
         original = snapshot(source)
         run(exe, "--import-data", source)
@@ -64,7 +87,8 @@ def check(version):
         run(setup, *args)
         assert before == snapshot(base)
         assert exe.read_bytes() == EXE.read_bytes()
-        run(target / "unins000.exe", *QUIET)
+
+        run(target / "unins000.exe", *QUIET, "/KEEPDATA=1")
         deadline = time.monotonic() + 10
         while (target / "unins000.exe").exists() and time.monotonic() < deadline:
             time.sleep(0.1)

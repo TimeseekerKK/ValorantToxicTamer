@@ -131,7 +131,7 @@
               ['backup_json', '备份消息库为 JSON'],
               ['restore_json', '从 JSON 恢复消息库'],
               ['import_legacy', '导入旧版数据（空目录）'],
-              ['update', '检查 Rust 更新…'],
+              ['update', '检查更新…'],
             ] as [target, label]}
               <button
                 type="button"

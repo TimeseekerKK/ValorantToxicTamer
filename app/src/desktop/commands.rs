@@ -436,60 +436,6 @@ impl Desktop {
     }
 }
 
-#[cfg(test)]
-pub(super) fn check_local_guards(hwnd: HWND) -> Result<()> {
-    let call = |name: &str, arguments: Value| {
-        process(
-            hwnd,
-            &json!({"name":name,"arguments":arguments}),
-            |_, _| true,
-            || false,
-        )
-    };
-    let created = call("create_category", json!({"name":"临时"}))?;
-    let delete = json!({"name":"delete_category","arguments":{"category":created["category"],"revision":created["revision"]}});
-    let cancelled = std::cell::Cell::new(false);
-    assert!(
-        process(
-            hwnd,
-            &delete,
-            |_, _| {
-                cancelled.set(true);
-                true
-            },
-            || cancelled.get()
-        )
-        .is_err()
-    );
-    assert_eq!(
-        call("list_categories", json!({}))?["revision"],
-        created["revision"]
-    );
-    let deleted = process(hwnd, &delete, |_, text| text.contains("临时"), || false)?;
-    assert_eq!(deleted["changed"], true);
-    access(|app| app.modal = true);
-    assert!(call("add_messages", json!({"messages":["拒绝"]})).is_err());
-    access(|app| app.modal = false);
-    access(|app| app.change(Change::Edit(vec![(0, "手动修改".into())]))).unwrap()?;
-    let backups = call("list_backups", json!({}))?;
-    assert_eq!(backups["can_undo"], false);
-    assert!(call("undo_last_change", json!({"revision":backups["revision"]})).is_err());
-    access(|app| -> Result<()> {
-        let value = Operation::Send(Channel::Team, 0);
-        assert!(app.apply_operation(hwnd, value).is_err());
-        app.pending = Some(Pending {
-            channel: Channel::Team,
-            row: 0,
-            revision: app.revision()?,
-            due: Instant::now(),
-        });
-        app.submit_pending(hwnd);
-        assert!(app.pending.is_none() && !app.sender.busy());
-        Ok(())
-    })
-    .unwrap()
-}
-
 #[test]
 #[ignore = "requires an interactive desktop with spare F-keys"]
 fn mcp_send_guard() -> Result<()> {

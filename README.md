@@ -4,7 +4,7 @@
 
 把常用消息按类别整理，在游戏中按快捷键发送到队伍或全体聊天。支持类别多选、独立发送进度、中文输入、消息搜索、消息库备份与恢复、TXT 导入导出，以及正式版 / Beta 双渠道更新。
 
-**运行平台：** Windows 10 / 11　·　**当前源码版本：** `v2.2.0-beta.2`
+**运行平台：** Windows 10 / 11　·　**当前源码版本：** `v3.0.0-beta.1`
 
 [下载程序](https://github.com/TimeseekerKK/ValorantToxicTamer/releases) · [快速开始](#快速开始) · [技术栈](#技术栈) · [使用方法](#使用方法) · [项目原理](#项目原理) · [项目结构与开发](#项目结构与开发) · [免责声明](#免责声明) · [许可证](#许可证)
 
@@ -69,19 +69,16 @@
 
 ## 技术栈
 
-版本号以仓库的 [运行依赖](requirements.txt) 和 [构建依赖](requirements-build.txt) 为准。
-
 | 技术 | 当前版本 / 方式 | 在项目中的用途 |
 | --- | --- | --- |
-| Python | 3.11（开发与 CI 环境） | 应用逻辑、后台任务、文件读写和更新流程 |
-| [PySide6 / Qt for Python](https://doc.qt.io/qtforpython-6/) | `6.12.0` | Qt Widgets 桌面界面、系统托盘、信号槽和原生事件过滤 |
-| Windows API + `ctypes` | Python 标准库调用原生接口 | `RegisterHotKey` 注册全局快捷键，`SendInput` 模拟键盘与 Unicode 文本输入，检查游戏前台窗口并请求 UAC 提权 |
-| JSON + TXT | 本地文件存储 | JSON 保存消息与设置，通过临时文件和 `os.replace` 写入；TXT 用于导入导出 |
-| `urllib` + [truststore](https://truststore.readthedocs.io/) | 标准库 + `0.10.5` | 查询 GitHub Releases、下载更新，使用 Windows 系统证书信任链校验 HTTPS |
-| [PyInstaller](https://pyinstaller.org/en/stable/) + PowerShell + [Inno Setup](https://jrsoftware.org/inno-setup) | `6.22.3` + Inno Setup `6.7.4` | 构建免安装 EXE 和安装包，并启动更新安装向导 |
-| `unittest` + GitHub Actions | 标准库 + Windows CI | 自动测试、依赖检查、EXE 构建与性能基线报告 |
+| Rust | Edition 2024（`rust-toolchain.toml`） | 核心逻辑、本地存储、Windows API 调用、MCP 服务、更新器与原生桌面宿主 |
+| Svelte 5 + Vite + Tailwind CSS v4 | WebView2（`wry` + `tao`） | 主界面三栏布局、战术轮盘、设置、MCP 与消息/类别抽屉（按需启动，失败时回退原生界面） |
+| Windows API（`windows` crate） | 原生接口 | `RegisterHotKey` 注册全局快捷键，`SendInput` 模拟键盘与 Unicode 文本输入，`WinHTTP` 与 `DPAPI` |
+| JSON + TXT | 本地文件存储 | `data/` 下保存 `messages.json`、`config.json`、`category-wheel.json`；`logs/` 保存滚动诊断日志 |
+| Inno Setup | `6.7.4` | 构建官方安装包 `ValorantToxicTamer-Setup-v<完整版本号>.exe` |
+| `cargo test` + `svelte-check` + GitHub Actions | Windows CI | 自动类型检查、Clippy、工作区测试、原生桌面检查与安装包生命周期验证 |
 
-界面采用 Qt Widgets；消息保存在本机，日常消息管理和快捷发送不需要部署后端或数据库。检查和下载更新时才访问 GitHub。
+界面采用 WebView2 承载前端（必要时自动回退 Win32 原生界面）；消息保存在本机，日常消息管理和快捷发送不需要部署后端或数据库。检查和下载更新时才访问 GitHub。
 
 ## 使用方法
 
@@ -89,27 +86,26 @@
 
 | 使用方式 | 需要准备 |
 | --- | --- |
-| 下载 EXE 直接运行 | Windows 10 / 11，允许启动时的管理员权限请求 |
-| 从源码运行 | Windows 10 / 11、Python 3.11，以及 `requirements.txt` 中的依赖 |
-| 构建 EXE | 在源码环境中额外安装 `requirements-build.txt`，通过 PowerShell 执行构建脚本 |
+| 下载 EXE 直接运行 | Windows 10 / 11（可选在「设置」中开启本次运行的游戏发送快捷键，或通过 `--admin` 提权） |
+| 从源码构建与运行 | Windows 10 / 11、Rust stable MSVC、Node.js + `pnpm`（10.33.3），构建安装包另需 Inno Setup 6.7.4 |
 
 ### 1. 启动程序
 
-**使用打包版：** 在 [Releases](https://github.com/TimeseekerKK/ValorantToxicTamer/releases) 下载所需版本的 EXE 并双击启动。正常启动时默认请求管理员权限，请在 Windows 用户账户控制（UAC）提示中选择「是」；拒绝授权则退出。已经以管理员身份运行时直接启动，不重复请求。
+**使用打包版：** 在 [Releases](https://github.com/TimeseekerKK/ValorantToxicTamer/releases) 下载所需版本的 EXE 并双击启动。默认关闭游戏内实际发送，在「软件设置」中勾选「本次运行启用游戏发送快捷键」并保存后才注册全局快捷键；如需以管理员权限运行，可在退出当前实例后使用 `--admin` 参数启动。
 
-安装版与免安装版均将个人数据保存在 EXE 同级的 `data` 文件夹，移动免安装版时请一起移动 `data`。检测到旧版 `%LOCALAPPDATA%\ValorantToxicTamer\data` 时会询问是否迁移；安装时也可选择从之前的安装位置迁移。迁移先复制并校验，成功后删除已迁移的源数据；目标已有数据时不覆盖、不删除旧数据。迁移前请退出旧程序。
+安装版与免安装版均将个人数据保存在 EXE 同级的 `data` 文件夹，诊断日志保存在 `logs` 文件夹；移动免安装版时请一并移动 `data`。在「导入 / 导出 → 导入旧版数据（空目录）」或 `--import-data <旧版 data 目录>` 可从旧版导入消息、设置与轮盘预设，且保留原文件。
 
 卸载可从 Windows「已安装的应用」进入，默认选择「不保留个人数据」，会删除整个安装目录，包括手动放入的其他文件。改选「保留个人数据」可留下 `data`，重装到同一位置后继续使用。未迁移的旧版数据目录不会随新安装卸载而删除。
 
-**从源码运行：** 先下载并解压本仓库源码，安装 Python 3.11，然后在包含 `main.py` 的项目根目录打开 PowerShell，执行：
+**从源码构建并运行：** 在项目根目录执行：
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\pythonw.exe main.py
+.\scripts\setup-inno.ps1
+.\scripts\build.ps1 -Check
+.\dist\ValorantToxicTamer.exe
 ```
 
-前两条命令只需在首次准备环境时执行，之后运行第三条即可。源码启动同样默认请求管理员权限。如果 `py` 找不到已安装的 Python，请使用 Python 3.11 的 `python.exe` 完整路径执行第一条命令。
+支持 `--tray`（隐藏启动）、`--show`（忽略隐藏设置）、`--demo`（只读 16 条示例消息）、`--preview-library <path>`（只读打开指定消息库）与 `--legacy-ui`（直接使用 Win32 原生界面）。
 
 程序默认启动后隐藏到系统托盘。经常开机启动时建议使用安装版，运行库在安装时展开，启动时可以直接加载。双击任务栏右下角的托盘图标打开主窗口；如果没看到图标，请展开隐藏图标区域。
 
@@ -279,80 +275,38 @@ F8 / F9（可自定义）
 
 ```text
 ValorantToxicTamer/
-├── main.py                    # 源码和打包共用的启动入口
-├── valorant_toxic_tamer/       # 应用代码和随程序分发的更新脚本
-│   ├── app.py                 # 应用初始化和生命周期
-│   ├── ui.py                  # 主窗口、页签协调和退出生命周期
-│   ├── ui_management.py       # 消息管理页、增量列表、筛选和 TXT 操作
-│   ├── ui_settings.py         # 延迟创建的设置页、校验和保存
-│   ├── ui_categories.py       # 类别管理对话框
-│   ├── ui_import.py           # 导入线程和导入预览对话框
-│   ├── ui_widgets.py          # 通用控件、列表绘制和布局缓存
-│   ├── ui_theme.py            # 主题与样式
-│   ├── config_manager.py      # 配置存储和开机启动
-│   ├── message_manager.py     # 消息管理
-│   ├── mcp_stdio.py           # MCP 标准输入输出子进程
-│   ├── mcp_service.py         # 本机连接、授权与记录
-│   ├── mcp_wire.py            # 命名管道通信与认证
-│   ├── mcp_tools.py           # 工具定义与参数校验
-│   ├── mcp_control.py         # 桌面操作与确认
-│   ├── ui_mcp.py              # 服务与权限设置
-│   ├── hotkey.py / sender.py  # 快捷键和发送流程
-│   ├── win32_api.py           # Windows 接口
-│   └── ...                    # 托盘、更新、日志和版本等模块
-├── scripts/                   # 构建、性能检查脚本及本地辅助脚本
-├── tests/                     # 自动测试、原生检查和预览工具
-├── requirements.txt           # 运行依赖
-├── requirements-build.txt     # 构建依赖
-├── data/                      # 源码运行数据与本地个人文件（不提交）
-├── artifacts/                 # 按用途分类的检查报告、截图和发布记录（不提交）
-├── .tools/                    # 本地便携开发工具（不提交）
-├── build/                     # 构建中间文件和生成的 .spec（不提交）
-└── dist/                      # 打包产物（不提交）
+├── Cargo.toml / Cargo.lock    # Rust 工作区配置与锁定依赖
+├── app/                       # 桌面宿主、WebView2 桥接、MCP 服务、更新器与 Win32 原生界面
+├── crates/
+│   ├── core/                  # 消息校验、会话进度与轮盘逻辑
+│   ├── storage/               # 消息库、配置、快照、迁移与 TXT 导入导出
+│   ├── platform/              # 托盘、热键、进程检查、SendInput 与开机启动
+│   └── ui/                    # 原生列表导航与绘制
+├── webui/                     # Svelte 5 + Vite + Tailwind CSS v4 前端界面
+├── installer/                 # Inno Setup 安装脚本与简体中文语言文件
+├── scripts/                   # build.ps1、setup-inno.ps1 与 publish_update_manifest.py
+├── data/                      # 本地消息库、设置与备份（不提交）
+├── logs/                      # 本地滚动诊断日志（不提交）
+├── target/                    # Rust 构建产物（不提交）
+└── dist/                      # 打包产物与安装包（不提交）
 ```
 
 本地报告分类、辅助脚本和历史记录的存放约定见 [本地产物管理](docs/local-artifacts.md)。
 
-界面采用页面组合：`MainWindow.management` 持有消息管理控件、列表状态和导入任务，`MainWindow.settings` 在首次访问设置页时创建并持有设置控件。页面通过 `host` 使用共享服务和窗口提示；更新控制器显式绑定设置页。修改界面时在所属模块维护控件及操作，主窗口只协调页面、共享状态提示和生命周期。
-
-在项目根目录执行自动测试和构建：
+在项目根目录执行完整检查、构建与安装包验证：
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\scripts\build.ps1
+.\scripts\setup-inno.ps1
+.\scripts\build.ps1 -Check
 ```
 
-打包产物位于 `dist/ValorantToxicTamer-v<完整版本号>.exe`，例如 `dist/ValorantToxicTamer-v1.6.0.exe`。文件名与打包依赖检查路径均由 `valorant_toxic_tamer/app_version.py` 中的 `VERSION` 自动生成，无需手动改名。
+产物位于 dist/ValorantToxicTamer.exe、dist/ValorantToxicTamer-v<完整版本号>.exe 与 dist/ValorantToxicTamer-Setup-v<完整版本号>.exe。仅构建免安装 EXE 可传入 -SkipInstaller；本地探针与热键测试可附加 -Probe 与 -CheckHotkeys。
 
-源码启动仍使用 `main.py`，也支持 `.\.venv\Scripts\python.exe -m valorant_toxic_tamer`。应用内部使用包内相对导入，测试和辅助工具通过 `valorant_toxic_tamer` 导入模块。
+### 自动检查
 
-源码运行读写项目根目录的 `data/`；打包版使用 EXE 同级的 `data/`。安装包脚本位于 `installer/`；首次构建先运行 `.\scripts\setup-inno.ps1` 准备 Inno Setup 编译器，再运行 `.\scripts\build.ps1`。也可通过 `INNO_SETUP_COMPILER` 指定已有 `ISCC.exe`，或用 `-SkipInstaller` 仅构建免安装 EXE。原生安装生命周期验证运行 `.\.venv\Scripts\python.exe -B tests/native_installer_smoke.py`，使用独立安装标识和临时数据，不操作现有安装。
+推送 main / Beta、向这两个分支提交 PR 或手动运行工作流时，GitHub Actions 运行 .\scripts\build.ps1 -Check，完成 WebUI 类型检查与构建、cargo fmt --check、clippy -D warnings、工作区单元测试、原生桌面检查与安装包生命周期验证。CI 不会自动创建 Release。
 
-### 自动检查与性能基线
-
-推送 `main` / `Beta`、向这两个分支提交 PR 或手动运行工作流时，GitHub Actions 先执行快速测试与依赖检查，通过后并行进行源码性能对比、EXE 构建及安装生命周期检查，并上传报告和 EXE。CI 不会自动创建 Release。
-
-正式版或 Beta Release 发布后，`Publish update feed` 工作流自动下载并核验安装包和免安装包的大小、SHA-256 与 EXE 标识，再更新 `gh-pages` 清单、请求 Pages 构建，并验证公开清单。失败时保留 Release，可重跑同一任务或在默认分支提供该工作流后手动指定标签修复，无需重新升版；不会修改现有 Pages 站点配置。
-
-本地记录性能基线：
-
-```powershell
-.\.venv\Scripts\python.exe -B scripts/performance_baseline.py --output artifacts/performance/baseline.json
-.\.venv\Scripts\python.exe -B scripts/performance_baseline.py --baseline artifacts/performance/baseline.json --output artifacts/performance/current.json
-```
-
-默认在 3 个独立进程中测量并取中位数，覆盖隐藏初始化、打开窗口和设置、加载与搜索 5000 条消息、导入 1000 条消息，以及连续 3 次更新检查。报告包含各阶段耗时、工作集、私有提交内存和环境、版本、提交及工作区状态。使用 `--executable dist/ValorantToxicTamer-v<完整版本号>.exe` 可测量本次打包产物。
-
-探针使用临时数据和离屏界面，不注册全局快捷键、不模拟按键、不请求网络；更新检查会实际创建子进程并加载网络依赖，再返回固定结果。启动耗时从 Python 入口开始，不含进程创建或单文件 EXE 解压时间。这些是隔离环境下的基线，不能替代真实桌面、在线更新和游戏验证。
-
-仅比较相同 Python、Qt、操作系统及源码/打包模式的报告。可选 `--baseline` 对比中，耗时超过基线的 `1.5 倍 + 100ms`，或内存超过 `1.2 倍 + 8 MiB` 时返回失败并记录差异；阈值用于容忍运行环境波动。CI 在同一台运行器上导出基准提交，并用本次同一份探针对比候选源码，覆盖 5000 / 20000 条消息的勾选、编辑和长文本布局；超出阈值会使任务失败。PR 使用目标分支提交，push 使用上次提交，手动运行使用上一提交。
-
-本地执行相同的性能对比（不会切换或修改分支）：
-
-```powershell
-.\.venv\Scripts\python.exe -B scripts/compare_performance.py --baseline-ref HEAD^ --output artifacts/performance/comparison.json
-```
+正式版或 Beta Release 发布后，Publish update feed 工作流自动下载并核验安装包和免安装包的大小、SHA-256 与 EXE 标识，再更新 gh-pages 清单、请求 Pages 构建，并验证公开清单。失败时保留 Release，可重跑同一任务或在默认分支提供该工作流后手动指定标签修复，无需重新升版；不会修改现有 Pages 站点配置。
 
 ### 静态更新清单维护
 

@@ -144,7 +144,7 @@ mod tests {
     fn legacy_import_excludes_secrets_and_preserves_originals() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         let source = root.path().join("旧版 数据");
-        let dest = root.path().join("rust-data");
+        let dest = root.path().join("data");
         fs::create_dir(&source)?;
         fs::create_dir(&dest)?;
         fs::write(source.join("messages.json"), r#"["中路🙂","B 点"]"#)?;

@@ -11,7 +11,7 @@ use vtt_storage::preferences::{Channel, Preferences};
 use windows::{
     Win32::UI::{
         Input::KeyboardAndMouse::EnableWindow,
-        Shell::{DefSubclassProc, IsUserAnAdmin, RemoveWindowSubclass, SetWindowSubclass},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
     },
     core::HSTRING,
 };
@@ -121,11 +121,7 @@ impl State {
         unsafe {
             SetWindowSubclass(GetDlgItem(Some(dialog), 11)?, Some(channel_input), 2, 0).ok()?;
         }
-        label(
-            dialog,
-            9,
-            &format!("当前版本 {}   ·   Rust 预览版", updates::CURRENT),
-        )?;
+        label(dialog, 9, &format!("当前版本 v{}", updates::CURRENT))?;
         self.intro(dialog, None)
     }
 
@@ -189,7 +185,7 @@ impl State {
             dialog,
             13,
             if self.verified.is_some() {
-                "安装并重启"
+                "启动安装向导"
             } else {
                 "下载并校验"
             },
@@ -206,7 +202,7 @@ impl State {
             if dialogs::confirm(
                 dialog,
                 &format!(
-                    "{}关闭当前程序并安装 {}？原程序会保存在安装目录的备份子目录中。",
+                    "{}关闭当前程序并运行 {} 安装向导？个人数据目录会保留。",
                     warning(package.version())?,
                     package.version()
                 ),
@@ -238,7 +234,7 @@ impl State {
             if release.is_some() {
                 "正在下载…"
             } else {
-                "正在检查 Rust 更新清单…"
+                "正在检查更新清单…"
             },
         )?;
         self.worker = Some(
@@ -296,7 +292,7 @@ impl State {
             }
             Ok(Outcome::Verified(p)) => {
                 let text = format!(
-                    "{} 已通过大小、EXE 文件头和 SHA-256 校验。选择「安装并重启」后会关闭本程序并验证新版启动情况，失败时尝试恢复旧版。",
+                    "{} 安装包已通过大小、EXE 文件头和 SHA-256 校验。选择「启动安装向导」后会关闭本程序并运行安装程序。",
                     p.version()
                 );
                 self.verified = Some(p);
@@ -354,9 +350,6 @@ pub(super) unsafe extern "system" fn procedure(
 }
 
 pub(super) fn open(owner: HWND) -> Result<()> {
-    if unsafe { IsUserAnAdmin() }.as_bool() {
-        return Err("请先退出管理员模式，再以普通权限更新。".into());
-    }
     let status = unsafe {
         DialogBoxParamW(
             Some(HINSTANCE(GetModuleHandleW(None)?.0)),

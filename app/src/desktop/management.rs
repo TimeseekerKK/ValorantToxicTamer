@@ -541,7 +541,7 @@ fn files(hwnd: HWND) -> Result<()> {
             "备份消息库为 JSON",
             "从 JSON 恢复消息库",
             "导入旧版数据（仅限空目录）",
-            "检查 Rust 更新…",
+            "检查更新…",
             "",
             &format!("清空{}（{} 条）…", clear.label, clear.count),
         ],
@@ -650,7 +650,7 @@ pub(super) fn check_exports(app: &mut Desktop, root: &Path) -> Result<()> {
             format!("\u{feff}{expected}\r\n")
         );
     }
-    assert!(export(app, &root.join("rust-data/messages.json"), Export::Backup).is_err());
+    assert!(export(app, &root.join("data/messages.json"), Export::Backup).is_err());
     let backup = root.join("backup.json");
     export(app, &backup, Export::Backup)?;
     assert_eq!(

@@ -1,61 +1,147 @@
-param([string]$InnoCompiler = $env:INNO_SETUP_COMPILER, [switch]$SkipInstaller)
+﻿# Build, check, and package ValorantToxicTamer (Rust + WebView2).
+[CmdletBinding()]
+param(
+    [switch]$Check,
+    [switch]$CheckHotkeys,
+    [switch]$Probe,
+    [ValidateRange(1, 10)][int]$Runs = 5,
+    [string]$InnoCompiler = $env:INNO_SETUP_COMPILER,
+    [switch]$SkipInstaller
+)
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$pythonPath = Join-Path $projectRoot '.venv\Scripts\python.exe'
-if (-not (Test-Path -LiteralPath $pythonPath)) {
-    throw '请先按 README 创建 Python 3.11 .venv 并安装 requirements-build.txt。'
-}
-Push-Location $projectRoot
-$originalPath = $env:PATH
+$root = Split-Path -Parent $PSScriptRoot
+$oldCargoHome = $env:CARGO_HOME
+$oldRustupHome = $env:RUSTUP_HOME
+$oldPath = $env:Path
+Push-Location $root
 try {
-    # Prevent unrelated tools on PATH from supplying incompatible ICU/UCRT DLLs.
-    $env:PATH = @(
-        (Split-Path -Parent $pythonPath),
-        (Join-Path $env:SystemRoot 'System32'),
-        $env:SystemRoot
-    ) -join ';'
-    $appVersion = & $pythonPath -B -c "from valorant_toxic_tamer.app_version import VERSION; print(VERSION)"
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($appVersion)) {
-        throw '读取应用版本失败。'
+    if (Test-Path -LiteralPath '.tools/cargo/bin/cargo.exe') {
+        $env:CARGO_HOME = Join-Path $root '.tools/cargo'
+        $env:RUSTUP_HOME = Join-Path $root '.tools/rustup'
+        $env:Path = "$(Join-Path $env:CARGO_HOME 'bin');$env:Path"
     }
-    $appName = "ValorantToxicTamer-v$($appVersion.Trim())"
-    $outputPath = Join-Path $projectRoot "dist\$appName.exe"
-    $updateHelper = Join-Path $projectRoot 'valorant_toxic_tamer\update_install.ps1'
-    $appIcon = Join-Path $projectRoot 'valorant_toxic_tamer\assets\app.ico'
-    $entryPoint = Join-Path $projectRoot 'main.py'
-    $bundleArgs = @('--noconfirm', '--windowed', '--specpath', 'build', '--icon', $appIcon,
-        '--add-data', "${appIcon};valorant_toxic_tamer/assets", '--add-data', "${updateHelper};valorant_toxic_tamer")
-    & $pythonPath -m PyInstaller @bundleArgs --clean --onefile --name $appName $entryPoint
-    if ($LASTEXITCODE -ne 0) { throw 'PyInstaller 打包失败。' }
-    & $pythonPath tests/check_package.py $outputPath
-    if ($LASTEXITCODE -ne 0) { throw '打包依赖检查失败，不能分发此 EXE。' }
-    Write-Host "打包完成：$outputPath"
+    function Invoke-VttCargo {
+        & cargo @args
+        if ($LASTEXITCODE -ne 0) { throw "cargo $args failed ($LASTEXITCODE)" }
+    }
+    if (Test-Path -LiteralPath 'webui/package.json') {
+        if (!(Get-Command pnpm -ErrorAction SilentlyContinue)) {
+            throw 'pnpm is required to build webui/. Install Node.js and pnpm before running build.ps1.'
+        }
+        if (!(Test-Path -LiteralPath 'webui/node_modules')) {
+            & pnpm --dir webui install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) { throw "pnpm install failed ($LASTEXITCODE)" }
+        }
+        if ($Check) {
+            & pnpm --dir webui run check
+            if ($LASTEXITCODE -ne 0) { throw "pnpm check failed ($LASTEXITCODE)" }
+        }
+        & pnpm --dir webui build
+        if ($LASTEXITCODE -ne 0) { throw "pnpm build failed ($LASTEXITCODE)" }
+    }
+    if ($Check) {
+        Invoke-VttCargo fmt --all '--' --check
+        Invoke-VttCargo clippy --workspace --locked --all-targets '--' -D warnings
+        Invoke-VttCargo test --workspace --locked
+        Invoke-VttCargo test --locked -p valorant-toxic-tamer native_txt_workflow '--' --ignored
+        Invoke-VttCargo test --locked -p valorant-toxic-tamer native_tray_workflow '--' --ignored
+        Invoke-VttCargo test --locked -p valorant-toxic-tamer native_window_layout '--' --ignored
+        Invoke-VttCargo test --locked -p valorant-toxic-tamer native_dialog_theme '--' --ignored
+        Invoke-VttCargo test --locked -p valorant-toxic-tamer native_list_navigation '--' --ignored
+        Invoke-VttCargo test --locked -p valorant-toxic-tamer native_search_scope '--' --ignored
+    }
+    if ($CheckHotkeys) {
+        Invoke-VttCargo test --locked -p vtt-platform '--' --ignored
+        Invoke-VttCargo test --locked -p valorant-toxic-tamer mcp_send_guard '--' --ignored
+    }
+    Invoke-VttCargo build --release --locked -p valorant-toxic-tamer
+    $metadata = Invoke-VttCargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json
+    $version = ($metadata.packages | Where-Object name -eq 'valorant-toxic-tamer').version
+    if ([string]::IsNullOrWhiteSpace($version)) {
+        throw 'Unable to determine package version from Cargo metadata.'
+    }
+    $built = Get-Item -LiteralPath (Join-Path $metadata.target_directory 'release/ValorantToxicTamer.exe')
+    $distDir = New-Item -ItemType Directory -Path (Join-Path $root 'dist') -Force
+    $versionedExe = Join-Path $distDir.FullName "ValorantToxicTamer-v$version.exe"
+    $portableExe = Join-Path $distDir.FullName 'ValorantToxicTamer.exe'
+    Copy-Item -LiteralPath $built.FullName -Destination $versionedExe -Force
+    Copy-Item -LiteralPath $built.FullName -Destination $portableExe -Force
+    $builtHash = (Get-FileHash -LiteralPath $built.FullName).Hash
+    if ($builtHash -ne (Get-FileHash -LiteralPath $versionedExe).Hash -or
+        $builtHash -ne (Get-FileHash -LiteralPath $portableExe).Hash) {
+        throw 'The copied executable does not match the Cargo build.'
+    }
+    Write-Output "$portableExe  $($built.Length) bytes"
+    Write-Output "$versionedExe  $($built.Length) bytes"
+    if ($Probe) {
+        $dir = New-Item -ItemType Directory -Path (Join-Path $root ('artifacts/performance/rust-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')))
+        function Invoke-VttProbe($Mode, $Name, [int[]]$Dimensions = @()) {
+            $out = Join-Path $dir.FullName $Name
+            $arguments = @($Mode, ('"' + $out + '"')) + $Dimensions
+            $process = Start-Process -FilePath $portableExe -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Probe failed ($Mode, $out)" }
+            if ($Name.EndsWith('.json')) {
+                $result = Get-Content -LiteralPath $out -Raw -Encoding UTF8 | ConvertFrom-Json
+                if (!$result.passed) { throw "Check failed: $out" }
+                return $result
+            }
+            if ($Dimensions.Count -eq 3) {
+                $file = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($out))
+                try {
+                    $file.BaseStream.Position = 18
+                    if ($file.ReadInt32() -ne $Dimensions[0] -or $file.ReadInt32() -ne (-$Dimensions[1])) {
+                        throw "Snapshot dimensions do not match: $out"
+                    }
+                } finally { $file.Dispose() }
+            }
+        }
+        $startupReport = Invoke-VttProbe '--startup-check' 'startup.json'
+        $samples = @(foreach ($i in 1..$Runs) { Invoke-VttProbe '--performance-check' "run-$i.json" })
+        $median = [ordered]@{}
+        foreach ($field in 'process_start_ms','startup_ms','first_frame_ms','load_20000_ms','search_ms','working_set','private_commit','hidden_private_ws','rendered_private_ws','list_private_ws','search_private_ws','click_private_ws','loaded_private_ws','released_private_ws') {
+            $values = @($samples | ForEach-Object { $_.$field } | Where-Object { $null -ne $_ } | Sort-Object)
+            if ($values.Count -ne $Runs) { continue }
+            $mid = [int][Math]::Floor($Runs / 2)
+            $median[$field] = ($values[$mid] + $values[$Runs - 1 - $mid]) / 2
+        }
+        $report = [ordered]@{ sha256 = $builtHash; bytes = $built.Length; runs = $Runs; median = $median; check = $startupReport }
+        $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $dir.FullName 'summary.json') -Encoding UTF8
+        Invoke-VttProbe '--snapshot' 'preview.bmp'
+        Invoke-VttProbe '--snapshot' 'wide.bmp' @(1440, 900, 96)
+        Invoke-VttProbe '--snapshot' 'dpi-150.bmp' @(1530, 1065, 144)
+        $median
+        Write-Output $dir.FullName
+    }
     if (-not $SkipInstaller) {
         if (-not $InnoCompiler) {
             $InnoCompiler = @(
-                (Join-Path $projectRoot '.tools\InnoSetup6\ISCC.exe'),
+                (Join-Path $root '.tools\InnoSetup6\ISCC.exe'),
                 "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
                 "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
             ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
         }
         if (-not $InnoCompiler) {
-            throw '未找到 Inno Setup 编译器，请安装 Inno Setup 6.7.4+ 并设置 INNO_SETUP_COMPILER。仅构建免安装版可使用 -SkipInstaller。'
+            throw '未找到 Inno Setup 编译器，请先运行 .\scripts\setup-inno.ps1 或设置 INNO_SETUP_COMPILER。仅构建免安装版可使用 -SkipInstaller。'
         }
-        # Inno compresses the runtime once. Installed launches load these files directly.
-        $installDist = Join-Path $projectRoot 'build\installer-dist'
-        $installBundle = Join-Path $installDist 'ValorantToxicTamer'
-        & $pythonPath -m PyInstaller @bundleArgs --onedir --distpath $installDist --name ValorantToxicTamer $entryPoint
-        if ($LASTEXITCODE -ne 0) { throw '安装版运行目录构建失败。' }
-        $installExe = Join-Path $installBundle 'ValorantToxicTamer.exe'
-        $runtime = Join-Path $installBundle '_internal'
-        & $pythonPath tests/check_package.py $installExe $runtime
-        if ($LASTEXITCODE -ne 0) { throw '安装版依赖检查失败。' }
-        & $InnoCompiler "/DAppVersion=$($appVersion.Trim())" "/DAppExe=$installExe" "/DAppRuntime=$runtime" (Join-Path $projectRoot 'installer\ValorantToxicTamer.iss')
-        if ($LASTEXITCODE -ne 0) { throw '安装包编译失败。' }
-        Copy-Item -LiteralPath $outputPath -Destination (Join-Path $projectRoot 'dist\ValorantToxicTamer.exe') -Force
-        Write-Host "安装包完成：dist\ValorantToxicTamer-Setup-v$($appVersion.Trim()).exe"
+        $setup = Join-Path $distDir.FullName "ValorantToxicTamer-Setup-v$version.exe"
+        & $InnoCompiler /Q "/DAppVersion=$version" "/DAppExe=$portableExe" (Join-Path $root 'installer\ValorantToxicTamer.iss')
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $setup)) {
+            throw 'Installer build failed.'
+        }
+        Write-Output "$setup  $((Get-Item -LiteralPath $setup).Length) bytes"
+        if ($Check) {
+            $python = if (Test-Path -LiteralPath '.venv\Scripts\python.exe') {
+                '.\.venv\Scripts\python.exe'
+            } else {
+                'python'
+            }
+            & $python -B -X utf8 app/tests/installer_check.py $version
+            if ($LASTEXITCODE -ne 0) { throw 'Installer verification failed.' }
+        }
     }
 } finally {
-    $env:PATH = $originalPath
+    $env:CARGO_HOME = $oldCargoHome
+    $env:RUSTUP_HOME = $oldRustupHome
+    $env:Path = $oldPath
     Pop-Location
 }

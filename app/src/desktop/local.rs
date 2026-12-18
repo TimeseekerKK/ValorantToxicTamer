@@ -127,12 +127,12 @@ impl Desktop {
         self.view.status = if !changed {
             "内容未变化"
         } else if restore && snapshot.is_some() {
-            "已恢复消息库，原库快照已保存在 rust-data。"
+            "已恢复消息库，原库快照已保存在 data。"
         } else if clear && snapshot.is_some() {
             if self.view.session.progress().is_none() && !self.view.session.selected().is_empty() {
-                "已清空，原库快照已保存在 rust-data。当前发送类别不可用，请重新选择。"
+                "已清空，原库快照已保存在 data。当前发送类别不可用，请重新选择。"
             } else {
-                "已清空，原库快照已保存在 rust-data。可从「文件」菜单恢复。"
+                "已清空，原库快照已保存在 data。可从「文件」菜单恢复。"
             }
         } else if self.view.session.preview(1).is_empty()
             && !self.view.session.selected().is_empty()

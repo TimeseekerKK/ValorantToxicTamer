@@ -1,5 +1,5 @@
 fn main() {
-    let icon = "../valorant_toxic_tamer/assets/app.ico";
+    let icon = "assets/app.ico";
     println!("cargo:rerun-if-changed={icon}");
     println!("cargo:rerun-if-changed=dialogs.rc");
     println!("cargo:rerun-if-changed=../webui/dist");
@@ -7,7 +7,10 @@ fn main() {
         .append_rc_content(include_str!("dialogs.rc"))
         .set_icon(icon)
         .set("ProductName", "ValorantToxicTamer")
-        .set("FileDescription", "ValorantToxicTamer · Rust 预览")
+        .set(
+            "FileDescription",
+            "ValorantToxicTamer · Valorant 快捷消息助手",
+        )
         .compile()
         .expect("无法嵌入 Windows 应用资源");
 }

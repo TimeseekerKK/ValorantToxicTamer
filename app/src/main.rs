@@ -3,10 +3,7 @@
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let mode = args.first().and_then(|s| s.to_str()).unwrap_or("");
-    if matches!(
-        mode,
-        "--verify-update" | "--verify-rust-update" | "--check-rust-update" | "--build-rust-feed"
-    ) {
+    if matches!(mode, "--verify-update" | "--check-update") {
         if let Err(error) = updates::command(mode, &args[1..]) {
             eprintln!("{error}");
             std::process::exit(1);
@@ -29,11 +26,7 @@ fn main() {
         eprintln!("{error}");
         if !matches!(
             mode,
-            "--performance-check"
-                | "--startup-check"
-                | "--snapshot"
-                | "--import-data"
-                | "--update-ready"
+            "--performance-check" | "--startup-check" | "--snapshot" | "--import-data"
         ) {
             use windows::{
                 Win32::UI::WindowsAndMessaging::*,
@@ -43,7 +36,7 @@ fn main() {
                 MessageBoxW(
                     None,
                     &HSTRING::from(error.to_string()),
-                    w!("ValorantToxicTamer · Rust"),
+                    w!("ValorantToxicTamer"),
                     MB_ICONERROR | MB_OK,
                 );
             }

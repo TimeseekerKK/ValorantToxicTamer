@@ -506,7 +506,7 @@ fn validate_wheel_presets(ids: &[String]) -> Result<Vec<String>> {
 
 fn open_local_folder(hwnd: HWND, app: &Desktop, logs: bool) -> Result<()> {
     if logs && app.journal.failed {
-        return Err("最近一次写入诊断日志失败。请检查 rust-logs 目录和磁盘空间。".into());
+        return Err("最近一次写入诊断日志失败。请检查 logs 目录和磁盘空间。".into());
     }
     let dir = if logs {
         app.journal.folder()?

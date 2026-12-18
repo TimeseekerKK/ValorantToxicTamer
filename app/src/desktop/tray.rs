@@ -11,7 +11,7 @@ const ALL_MESSAGES: usize = 15;
 
 fn tip(view: &View) -> &'static str {
     match (view.local, view.enabled, view.paused) {
-        (false, _, _) => "ValorantToxicTamer · Rust 只读预览",
+        (false, _, _) => "ValorantToxicTamer · 只读预览",
         (_, false, _) => "ValorantToxicTamer · 发送未启用",
         (_, _, true) => "ValorantToxicTamer · 发送已暂停",
         _ => "ValorantToxicTamer · 发送已启用",
@@ -143,7 +143,7 @@ fn summary(app: &Desktop) -> String {
         Some(_) => "仅主窗口",
     };
     let mut lines = vec![
-        format!("Rust {}  ·  {mode}", crate::updates::CURRENT),
+        format!("v{}  ·  {mode}", crate::updates::CURRENT),
         format!(
             "消息库共 {} 条，{} 个自建类别",
             lib.messages.len(),

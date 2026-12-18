@@ -444,7 +444,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 {
                     let _ = FillRect(dc, &area, HBRUSH(GetStockObject(BLACK_BRUSH).0));
                     let mut error: Vec<_> =
-                        "绘制失败，请关闭并重新打开预览。".encode_utf16().collect();
+                        "绘制失败，请关闭并重新打开窗口。".encode_utf16().collect();
                     DrawTextW(
                         dc,
                         &mut error,
@@ -619,7 +619,7 @@ fn create_with_log(
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         overlay::register_class(instance)?;
         let icon = LoadIconW(Some(instance), PCWSTR(1 as _))?;
-        let class = w!("VTT.Rust.Preview");
+        let class = w!("ValorantToxicTamer.MainWindow");
         let wc = WNDCLASSW {
             lpszClassName: class,
             hInstance: instance,
@@ -635,9 +635,9 @@ fn create_with_log(
             WINDOW_EX_STYLE::default(),
             class,
             if local.is_some() {
-                w!("ValorantToxicTamer · Rust 本地消息库")
+                w!("ValorantToxicTamer")
             } else {
-                w!("ValorantToxicTamer · Rust 只读预览")
+                w!("ValorantToxicTamer · 只读预览")
             },
             window::style(),
             CW_USEDEFAULT,
@@ -770,7 +770,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         let target = env::current_exe()?
             .parent()
             .ok_or("无法定位程序目录")?
-            .join("rust-data");
+            .join("data");
         vtt_storage::migration::Transfer::prepare(Path::new(&args[1]), &target)?.commit()?;
         return Ok(());
     }
@@ -779,12 +779,12 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
     }
     let mut journal = diagnostics::Journal::default();
     let (view, local) = match (mode, args.len()) {
-        ("", 0) | ("--tray" | "--show" | "--admin" | "--update-ready" | "--legacy-ui", 1) => {
+        ("", 0) | ("--tray" | "--show" | "--admin" | "--legacy-ui", 1) => {
             let dir = env::current_exe()?
                 .parent()
                 .ok_or("无法定位程序目录")?
-                .join("rust-data");
-            journal = diagnostics::Journal::open(dir.with_file_name("rust-logs"));
+                .join("data");
+            journal = diagnostics::Journal::open(dir.with_file_name("logs"));
             let (view, local) =
                 Local::open(dir).inspect_err(|_| journal.event("storage", "打开本地库失败"))?;
             (view, Some(local))
@@ -796,7 +796,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
             model(vtt_storage::read_library(&fs::read(&args[1])?)?.0)?,
             None,
         ),
-        _ => return Err("未知预览参数".into()),
+        _ => return Err("未知启动参数".into()),
     };
     let use_webui = !matches!(
         mode,
@@ -805,9 +805,6 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
     let hidden = mode == "--tray"
         || mode.is_empty() && local.as_ref().is_some_and(|l| l.config.start_hidden);
     let hwnd = create_with_log(view, local, journal, use_webui)?;
-    if mode == "--update-ready" {
-        crate::updates::ready()?;
-    }
     let result = if matches!(
         mode,
         "--startup-check" | "--performance-check" | "--snapshot"

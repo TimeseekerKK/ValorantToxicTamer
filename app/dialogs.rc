@@ -125,7 +125,7 @@ END
 
 107 DIALOGEX 0, 0, 370, 245
 STYLE VTT_DIALOG
-CAPTION "Rust 预览版更新"
+CAPTION "检查更新"
 FONT 10, "Microsoft YaHei UI"
 BEGIN
     LTEXT "当前版本", 9, 12, 12, 338, 15
@@ -135,7 +135,7 @@ BEGIN
     PUSHBUTTON "检查更新", 12, 272, 31, 86, 21
     LTEXT "", 90, 12, 59, 346, 30
     EDITTEXT 10, 12, 93, 346, 82, 0x00200844
-    LTEXT "仅更新主程序。保留消息、设置和旧版 EXE，重启后需重新启用发送。", -1, 12, 182, 346, 26
+    LTEXT "将下载并校验官方安装包，关闭本程序后启动安装向导并保留个人数据。", -1, 12, 182, 346, 26
     PUSHBUTTON "下载并校验", 13, 155, 212, 104, 21
     DEFPUSHBUTTON "关闭", 2, 267, 212, 91, 21
 END

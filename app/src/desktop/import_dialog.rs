@@ -282,7 +282,7 @@ mod tests {
     #[ignore = "requires a separate process for the native desktop class"]
     fn native_txt_workflow() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let dir = root.path().join("rust-data");
+        let dir = root.path().join("data");
         let (view, local) = Local::open(dir.clone())?;
         let owner = create(view, Some(local))?;
         let path = root.path().join("中文.txt");

@@ -2525,37 +2525,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
-name = "version-compare"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d4a1f349e2ec5ca1ec3dcaa1baae4dac542a45b9d7ea1778f88ab1ed96e48c9"
-
-[[package]]
-name = "version_check"
-version = "0.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vtt-core"
-version = "0.1.0-dev"
-dependencies = [
- "caseless",
- "serde",
- "unicode-general-category",
-]
-
-[[package]]
-name = "vtt-platform"
-version = "0.1.0-dev"
-dependencies = [
- "vtt-core",
- "windows",
-]
-
-[[package]]
-name = "vtt-preview"
-version = "0.1.0-dev"
+name = "valorant-toxic-tamer"
+version = "3.0.0-beta.1"
 dependencies = [
  "getrandom",
  "hmac",
@@ -2576,8 +2547,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "version-compare"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d4a1f349e2ec5ca1ec3dcaa1baae4dac542a45b9d7ea1778f88ab1ed96e48c9"
+
+[[package]]
+name = "version_check"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vtt-core"
+version = "3.0.0-beta.1"
+dependencies = [
+ "caseless",
+ "serde",
+ "unicode-general-category",
+]
+
+[[package]]
+name = "vtt-platform"
+version = "3.0.0-beta.1"
+dependencies = [
+ "vtt-core",
+ "windows",
+]
+
+[[package]]
 name = "vtt-storage"
-version = "0.1.0-dev"
+version = "3.0.0-beta.1"
 dependencies = [
  "encoding_rs",
  "getrandom",
@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "vtt-ui"
-version = "0.1.0-dev"
+version = "3.0.0-beta.1"
 dependencies = [
  "vtt-core",
  "windows",

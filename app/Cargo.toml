@@ -1,8 +1,12 @@
 [package]
-name = "vtt-preview"
+name = "valorant-toxic-tamer"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[[bin]]
+name = "ValorantToxicTamer"
+path = "src/main.rs"
 
 [dependencies]
 vtt-core.workspace = true

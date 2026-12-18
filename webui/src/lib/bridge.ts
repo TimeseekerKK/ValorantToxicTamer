@@ -114,7 +114,7 @@ function buildMockSnapshot(): Snapshot {
   const q = mockQuery.trim().toLowerCase();
   const filteredList = scopeList.filter((m) => !q || m.text.toLowerCase().includes(q));
   return {
-    version: '0.1.0-dev',
+    version: '3.0.0-beta.1',
     local: true,
     has_tray: true,
     enabled: mockSettings.hotkeys_enabled,
@@ -232,12 +232,12 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
   if (method === 'mcp_config') {
     const toml = Boolean(params.toml);
     const config = toml
-      ? '[mcp_servers.valorant_toxic_tamer]\ncommand = "vtt-preview.exe"\nargs = ["--mcp-stdio"]\n'
+      ? '[mcp_servers.valorant_toxic_tamer]\ncommand = "ValorantToxicTamer.exe"\nargs = ["--mcp-stdio"]\n'
       : JSON.stringify(
           {
             mcpServers: {
               valorant_toxic_tamer: {
-                command: 'vtt-preview.exe',
+                command: 'ValorantToxicTamer.exe',
                 args: ['--mcp-stdio'],
                 env: { VTT_MCP_TOKEN: 'demo-token-preview' },
               },

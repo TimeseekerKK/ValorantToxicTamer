@@ -10,7 +10,7 @@ use windows::{
 };
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NAME: PCWSTR = w!("ValorantToxicTamer.RustPreview");
+const NAME: PCWSTR = w!("ValorantToxicTamer");
 
 fn command(path: &Path) -> Result<Vec<u16>, String> {
     use std::os::windows::ffi::OsStrExt;
@@ -95,7 +95,7 @@ fn update(
     persist: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     if old.as_deref().is_some_and(|s| s != cmd) {
-        return Err("另一个路径已占用 Rust 预览版登录启动项，请先在原位置关闭登录启动。".into());
+        return Err("另一个路径已占用登录启动项，请先在原位置关闭登录启动。".into());
     }
     let new = enabled.then_some(cmd);
     if old.as_deref() == new {
