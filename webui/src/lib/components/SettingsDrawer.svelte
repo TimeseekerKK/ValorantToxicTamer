@@ -1,18 +1,20 @@
 <script lang="ts">
   import { fade, fly } from 'svelte/transition';
-  import { X, FolderOpen, Copy, Check, FileText, Cpu } from 'lucide-svelte';
+  import { X, FolderOpen, Copy, Check, FileText, Cpu, RefreshCw } from 'lucide-svelte';
   import type { SettingsState } from '../types';
   import { rpc } from '../bridge';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
   interface Props {
     open: boolean;
+    version: string;
     onClose: () => void;
     onSaved: () => Promise<void>;
     onOpenMcp: () => void;
+    onOpenUpdate: () => void;
   }
 
-  let { open, onClose, onSaved, onOpenMcp }: Props = $props();
+  let { open, version, onClose, onSaved, onOpenMcp, onOpenUpdate }: Props = $props();
 
   const HOTKEYS = Array.from({ length: 11 }, (_, i) => `F${i + 1}`);
   const FONT_SIZES = Array.from({ length: 8 }, (_, i) => i + 9);
@@ -299,6 +301,33 @@
                 <span>MCP 权限设置…</span>
               </button>
             </div>
+          </div>
+
+          <!-- Card 4: Version & Update -->
+          <div class="card-elevated flex items-center justify-between gap-3 rounded-[6px] p-4">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="h-3 w-[2.5px] rounded-full bg-valorant"></span>
+                <span class="text-[11px] font-bold tracking-wider text-ink-soft">版本与更新</span>
+                <span class="rounded-[3px] border border-hairline bg-paper px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-soft">
+                  v{version}
+                </span>
+              </div>
+              <p class="mt-1 text-[11px] text-muted">
+                切换正式版或 Beta 渠道，手动检查并校验官方安装包
+              </p>
+            </div>
+            <button
+              type="button"
+              onclick={() => {
+                onClose();
+                onOpenUpdate();
+              }}
+              class="flex shrink-0 items-center gap-1.5 rounded-[4px] border border-hairline-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-hover"
+            >
+              <RefreshCw class="h-3.5 w-3.5 text-muted" />
+              <span>检查更新…</span>
+            </button>
           </div>
 
           {#if error}

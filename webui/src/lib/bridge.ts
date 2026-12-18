@@ -109,12 +109,15 @@ let mockMcp: McpState = {
   history: '[演示模式] 尚未产生本机 MCP 调用记录。',
 };
 
+const MOCK_VERSION = '3.0.0-beta.1';
+const MOCK_FEED = 'https://timeseekerkk.github.io/ValorantToxicTamer/updates.json';
+
 function buildMockSnapshot(): Snapshot {
   const scopeList = mockMessages.filter((m) => mockFilter === 'all' || m.category === mockFilter);
   const q = mockQuery.trim().toLowerCase();
   const filteredList = scopeList.filter((m) => !q || m.text.toLowerCase().includes(q));
   return {
-    version: '3.0.0-beta.1',
+    version: MOCK_VERSION,
     local: true,
     has_tray: true,
     enabled: mockSettings.hotkeys_enabled,
@@ -283,8 +286,8 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
   }
   if (method === 'update_state') {
     return {
-      current: '0.1.0-dev',
-      feed: 'https://github.com/TimeseekerKK/ValorantToxicTamer/releases',
+      current: MOCK_VERSION,
+      feed: MOCK_FEED,
       channel: 'stable',
       invalid_prefs: false,
       busy: false,
@@ -298,8 +301,8 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
   }
   if (method === 'update_set_channel') {
     return {
-      current: '0.1.0-dev',
-      feed: 'https://github.com/TimeseekerKK/ValorantToxicTamer/releases',
+      current: MOCK_VERSION,
+      feed: MOCK_FEED,
       channel: params.channel === 'beta' ? 'beta' : 'stable',
       invalid_prefs: false,
       busy: false,
@@ -313,8 +316,8 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
   }
   if (method === 'update_check') {
     return {
-      current: '0.1.0-dev',
-      feed: 'https://github.com/TimeseekerKK/ValorantToxicTamer/releases',
+      current: MOCK_VERSION,
+      feed: MOCK_FEED,
       channel: 'stable',
       invalid_prefs: false,
       busy: false,
