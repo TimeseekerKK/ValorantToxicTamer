@@ -114,7 +114,7 @@ function buildMockSnapshot(): Snapshot {
   const q = mockQuery.trim().toLowerCase();
   const filteredList = scopeList.filter((m) => !q || m.text.toLowerCase().includes(q));
   return {
-    version: '3.0.0-beta.1',
+    version: '3.0.0',
     local: true,
     has_tray: true,
     enabled: mockSettings.hotkeys_enabled,
