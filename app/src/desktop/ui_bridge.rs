@@ -692,6 +692,7 @@ fn build_settings_state(app: &Desktop) -> Result<Value> {
         "font_size": cfg.font_size,
         "start_hidden": cfg.start_hidden,
         "autostart": cfg.autostart,
+        "auto_enable_hotkeys": cfg.auto_enable_hotkeys,
         "hotkeys_enabled": local.hotkeys.enabled(),
         "data_dir": local.dir.to_string_lossy(),
         "logs_failed": app.journal.failed,
@@ -1105,6 +1106,11 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             let Some(autostart) = params.get("autostart").and_then(Value::as_bool) else {
                 return err("缺少自启设置");
             };
+            let Some(auto_enable_hotkeys) =
+                params.get("auto_enable_hotkeys").and_then(Value::as_bool)
+            else {
+                return err("缺少启动自动开启发送快捷键设置");
+            };
             let Some(hotkeys_enabled) = params.get("hotkeys_enabled").and_then(Value::as_bool)
             else {
                 return err("缺少热键启用状态");
@@ -1115,6 +1121,7 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             cfg.font_size = font_size;
             cfg.start_hidden = start_hidden;
             cfg.autostart = autostart;
+            cfg.auto_enable_hotkeys = auto_enable_hotkeys;
             if let Err(e) = cfg.validate() {
                 return err(e);
             }

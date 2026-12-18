@@ -170,7 +170,7 @@ impl Desktop {
             }
             "send_next" => {
                 if !self.view.enabled || !local.hotkeys.enabled() {
-                    return Err("请先在设置中启用本次运行的游戏发送快捷键。".into());
+                    return Err("请先在设置中启用游戏发送快捷键。".into());
                 }
                 if self.sender.paused() || !self.sender.cooldown_remaining().is_zero() {
                     return Err("已暂停或正在冷却。".into());

@@ -93,6 +93,7 @@ impl Transfer {
             let mut cfg = settings(bytes)?;
             // Run entries belong to the installation, not to the imported data.
             cfg.autostart = false;
+            cfg.auto_enable_hotkeys = false;
             expected[1] = Some(serde_json::to_vec_pretty(&cfg).map_err(invalid)?);
         }
         if let Some(bytes) = original[2].as_deref() {
@@ -151,6 +152,7 @@ mod tests {
         fs::write(source.join("mcp.json"), "not imported")?;
         let mut cfg = Settings::default();
         cfg.autostart = true;
+        cfg.auto_enable_hotkeys = true;
         cfg.team_hotkey = "F6".into();
         save_settings(&source.join("config.json"), &cfg)?;
         save_wheel(
@@ -171,6 +173,7 @@ mod tests {
         assert_eq!(imported.session().library().messages[0].text, "中路🙂");
         let config = settings(&fs::read(dest.join("config.json"))?)?;
         assert!(!config.autostart);
+        assert!(!config.auto_enable_hotkeys);
         assert_eq!(config.team_hotkey, "F6");
         assert_eq!(before, read(&source)?);
         assert_eq!(before[2], read(&dest)?[2]);

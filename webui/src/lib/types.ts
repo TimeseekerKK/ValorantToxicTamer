@@ -59,6 +59,7 @@ export interface SettingsState {
   font_size: number;
   start_hidden: boolean;
   autostart: boolean;
+  auto_enable_hotkeys: boolean;
   hotkeys_enabled: boolean;
   data_dir: string;
   logs_failed: boolean;

@@ -88,6 +88,7 @@ let mockSettings: SettingsState = {
   font_size: 13,
   start_hidden: false,
   autostart: false,
+  auto_enable_hotkeys: false,
   hotkeys_enabled: true,
   data_dir: 'C:\\Users\\Player\\AppData\\Local\\ValorantToxicTamer',
   logs_failed: false,
@@ -109,7 +110,7 @@ let mockMcp: McpState = {
   history: '[演示模式] 尚未产生本机 MCP 调用记录。',
 };
 
-const MOCK_VERSION = '3.0.0-beta.1';
+const MOCK_VERSION = '3.1.0-beta.1';
 const MOCK_FEED = 'https://timeseekerkk.github.io/ValorantToxicTamer/updates.json';
 
 function buildMockSnapshot(): Snapshot {
@@ -196,6 +197,7 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
       font_size: Number(params.font_size ?? mockSettings.font_size),
       start_hidden: Boolean(params.start_hidden),
       autostart: Boolean(params.autostart),
+      auto_enable_hotkeys: Boolean(params.auto_enable_hotkeys),
       hotkeys_enabled: Boolean(params.hotkeys_enabled),
     };
     return buildMockSnapshot() as T;

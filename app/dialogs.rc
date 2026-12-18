@@ -34,7 +34,7 @@ BEGIN
     PUSHBUTTON "关闭", 2, 241, 123, 63, 21
 END
 
-103 DIALOGEX 0, 0, 314, 271
+103 DIALOGEX 0, 0, 314, 293
 STYLE VTT_DIALOG
 CAPTION "快捷键与设置"
 FONT 10, "Microsoft YaHei UI"
@@ -50,16 +50,17 @@ BEGIN
     LTEXT "冷却时间为 0.2 至 2 秒。队伍和全体共用发送进度。", 90, 12, 66, 290, 18
     CONTROL "启动时隐藏到托盘", 14, "Button", CHECKBOX, 12, 93, 138, 15
     CONTROL "随 Windows 登录启动", 16, "Button", CHECKBOX, 162, 93, 145, 15
-    CONTROL "本次运行启用游戏发送快捷键", 15, "Button", CHECKBOX, 12, 122, 285, 15
-    LTEXT "无畏契约在前台时，按快捷键会实际发送消息。\n请先关闭聊天框并松开修饰键。重启后需重新启用。", 91, 12, 144, 290, 41
-    LTEXT "本地数据", -1, 12, 184, 94, 14
-    PUSHBUTTON "打开文件夹", 20, 139, 178, 85, 21
-    PUSHBUTTON "复制路径", 21, 232, 178, 68, 21
-    EDITTEXT 19, 12, 205, 288, 12, 0x00010880
-    PUSHBUTTON "MCP 权限…", 17, 12, 237, 72, 21
-    PUSHBUTTON "诊断日志", 22, 90, 237, 72, 21
-    DEFPUSHBUTTON "保存", 1, 169, 237, 60, 21
-    PUSHBUTTON "取消", 2, 240, 237, 60, 21
+    CONTROL "启用游戏发送快捷键", 15, "Button", CHECKBOX, 12, 118, 285, 15
+    CONTROL "启动软件自动开启发送快捷键", 23, "Button", CHECKBOX, 12, 140, 285, 15
+    LTEXT "无畏契约在前台时，按快捷键会实际发送消息。请先关闭聊天框并松开修饰键。\n首次安装默认不开启；勾选自动开启后，下次启动会自动注册快捷键。", 91, 12, 162, 290, 38
+    LTEXT "本地数据", -1, 12, 206, 94, 14
+    PUSHBUTTON "打开文件夹", 20, 139, 200, 85, 21
+    PUSHBUTTON "复制路径", 21, 232, 200, 68, 21
+    EDITTEXT 19, 12, 227, 288, 12, 0x00010880
+    PUSHBUTTON "MCP 权限…", 17, 12, 259, 72, 21
+    PUSHBUTTON "诊断日志", 22, 90, 259, 72, 21
+    DEFPUSHBUTTON "保存", 1, 169, 259, 60, 21
+    PUSHBUTTON "取消", 2, 240, 259, 60, 21
 END
 
 104 DIALOGEX 0, 0, 296, 215

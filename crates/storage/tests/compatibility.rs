@@ -223,6 +223,9 @@ fn category_edits_retain_unaffected_progress() {
 fn strict_config_compatibility() {
     let config=settings(br#"{"team_hotkey":"F8","all_hotkey":"F9","start_hidden":true,"cooldown":0.5,"autostart":false,"category_mode":"old"}"#).unwrap();
     assert_eq!(config.font_size, 13);
+    assert!(!config.auto_enable_hotkeys);
+    let enabled_config=settings(br#"{"team_hotkey":"F8","all_hotkey":"F9","start_hidden":true,"cooldown":0.5,"autostart":false,"auto_enable_hotkeys":true}"#).unwrap();
+    assert!(enabled_config.auto_enable_hotkeys);
     assert!(
         !serde_json::to_string(&config)
             .unwrap()

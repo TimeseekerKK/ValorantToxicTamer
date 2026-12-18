@@ -114,9 +114,13 @@ fn exercise(owner: HWND, output: Option<&Path>) -> Result<()> {
             }
             if resource == 103 {
                 assert_eq!(GetNextDlgTabItem(dialog, Some(item(11)), false)?, item(12));
+                assert!(!dialogs::checked(dialog, 23));
                 SendMessageW(item(14), BM_CLICK, None, None);
                 assert!(dialogs::checked(dialog, 14));
                 assert!(!dialogs::checked(dialog, 15));
+                SendMessageW(item(23), BM_CLICK, None, None);
+                assert!(dialogs::checked(dialog, 23));
+                assert!(dialogs::checked(dialog, 15));
             }
             configure(dialog, false);
             probe::capture_dialog(dialog, None)?;
