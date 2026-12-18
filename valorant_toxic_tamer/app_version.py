@@ -1,3 +1,0 @@
-"""Keep this version in sync with the GitHub Release tag when publishing."""
-
-VERSION = "2.2.0"

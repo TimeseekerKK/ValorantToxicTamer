@@ -1,0 +1,10 @@
+[package]
+name = "vtt-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+unicode-general-category = "1"
+caseless = "0.2"

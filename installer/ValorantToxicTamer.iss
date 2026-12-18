@@ -4,9 +4,6 @@
 #ifndef AppExe
   #error AppExe is required
 #endif
-#ifndef AppRuntime
-  #error AppRuntime is required
-#endif
 #ifndef AppGuid
   #define AppGuid "ED640D97-5583-4823-94E9-049D7CB27CA8"
 #endif
@@ -34,7 +31,7 @@ CloseApplications=yes
 RestartApplications=no
 OutputDir=..\dist
 OutputBaseFilename=ValorantToxicTamer-Setup-v{#AppVersion}
-SetupIconFile=..\valorant_toxic_tamer\assets\app.ico
+SetupIconFile=..\app\assets\app.ico
 UninstallDisplayIcon={app}\ValorantToxicTamer.exe
 WizardStyle=modern
 Compression=lzma2/fast
@@ -46,9 +43,12 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; DestName: "ValorantToxicTamer.exe"; Flags: ignoreversion
-Source: "{#AppRuntime}\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ChineseSimplified.LICENSE"; DestDir: "{app}\licenses"; DestName: "InnoSetupChineseSimplified.txt"; Flags: ignoreversion
 
 [Icons]
@@ -164,7 +164,9 @@ begin
   DirChanged(nil);
   UpdateMigrationSource;
   if HasReparseParent(WizardDirValue) then
-    Result := '安装位置不能包含目录链接或联接，请选择实际文件夹。';
+    Result := '安装位置不能包含目录链接或联接，请选择实际文件夹。'
+  else if FileExists(AddBackslash(WizardDirValue) + 'data\application.lock') then
+    Result := '请先从托盘退出 ValorantToxicTamer 再继续。';
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -177,20 +179,18 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ExitCode: Integer;
-  ErrorText: AnsiString;
   StartupCommand: String;
 begin
   if CurStep = ssPostInstall then begin
     SaveStringToFile(ExpandConstant('{app}\.vtt-install'), '{#AppGuid}', False);
     if not ShouldSkipPage(MigrationPage.ID) and not MigrationPage.Values[0] then
       SaveStringToFile(ExpandConstant('{app}\.vtt-migration-skipped'), '1', False);
-    if MigrationPage.Values[0] and not ShouldSkipPage(MigrationPage.ID) then begin
+    if MigrationPage.Values[0] and not ShouldSkipPage(MigrationPage.ID) and
+       not DirExists(ExpandConstant('{app}\data')) then begin
       if not Exec(ExpandConstant('{app}\ValorantToxicTamer.exe'),
-        '--migrate-data "' + MigrationSource + '" "' + ExpandConstant('{app}\data') + '"',
+        '--import-data "' + MigrationSource + '"',
         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
-        ErrorText := '数据迁移未完成，未覆盖已有数据。请检查源数据后重试。';
-        LoadStringFromFile(ExpandConstant('{app}\migration-error.txt'), ErrorText);
-        MsgBox(UTF8Decode(ErrorText), mbError, MB_OK);
+        MsgBox('数据迁移未完成，未覆盖已有数据。请检查源数据后重试。', mbError, MB_OK);
       end;
     end;
 #ifndef TestBuild
@@ -299,7 +299,10 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var Command: String;
 begin
-  if CurUninstallStep = usPostUninstall then begin
+  if CurUninstallStep = usUninstall then begin
+    if not HasReparseParent(ExpandConstant('{app}\data\mcp.dpapi')) then
+      DeleteFile(ExpandConstant('{app}\data\mcp.dpapi'));
+  end else if CurUninstallStep = usPostUninstall then begin
 #ifndef TestBuild
     if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
       'ValorantToxicTamer', Command) and
