@@ -35,7 +35,7 @@ const LIMIT: usize = 2 * 1024 * 1024;
 enum UserEvent {
     Ipc(String),
     Eval(String),
-    Focus { search: bool },
+    Focus { search: bool, panel: Option<String> },
     RevealFallback,
     Quit,
 }
@@ -158,7 +158,8 @@ fn start_pipe_client(
                         Some("focus") => {
                             let search =
                                 val.get("search").and_then(Value::as_bool).unwrap_or(false);
-                            let _ = proxy.send_event(UserEvent::Focus { search });
+                            let panel = val.get("panel").and_then(Value::as_str).map(str::to_owned);
+                            let _ = proxy.send_event(UserEvent::Focus { search, panel });
                         }
                         _ => {
                             let _ = proxy.send_event(UserEvent::Eval(format!(
@@ -179,6 +180,7 @@ pub fn run() -> Result<()> {
     let pipe = env::var("VTT_UI_PIPE").map_err(|_| "缺少 VTT_UI_PIPE")?;
     let token = env::var("VTT_UI_TOKEN").map_err(|_| "缺少 VTT_UI_TOKEN")?;
     let initial_focus_search = env::var("VTT_UI_FOCUS_SEARCH").ok().as_deref() == Some("1");
+    let mut pending_panel = env::var("VTT_UI_OPEN_PANEL").ok().filter(|s| !s.is_empty());
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -241,7 +243,7 @@ pub fn run() -> Result<()> {
                     window.set_focus();
                 }
             }
-            Event::UserEvent(UserEvent::Focus { search }) => {
+            Event::UserEvent(UserEvent::Focus { search, panel }) => {
                 if !revealed {
                     revealed = true;
                     window.set_visible(true);
@@ -254,6 +256,12 @@ pub fn run() -> Result<()> {
                     let _ = webview.evaluate_script(
                         "window.__vttBridge&&window.__vttBridge.onEvent({\"event\":\"focus_search\"});",
                     );
+                }
+                if let Some(panel) = panel {
+                    let ev = json!({"event": "open_panel", "panel": panel});
+                    let _ = webview.evaluate_script(&format!(
+                        "window.__vttBridge&&window.__vttBridge.onEvent({ev});"
+                    ));
                 }
             }
             Event::UserEvent(UserEvent::Eval(js)) => {
@@ -276,6 +284,12 @@ pub fn run() -> Result<()> {
                                 let _ = webview.evaluate_script(
                                     "window.__vttBridge&&window.__vttBridge.onEvent({\"event\":\"focus_search\"});",
                                 );
+                            }
+                            if let Some(panel) = pending_panel.take() {
+                                let ev = json!({"event": "open_panel", "panel": panel});
+                                let _ = webview.evaluate_script(&format!(
+                                    "window.__vttBridge&&window.__vttBridge.onEvent({ev});"
+                                ));
                             }
                         }
                         "drag" => {

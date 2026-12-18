@@ -188,15 +188,18 @@ fn dispatch(hwnd: HWND, id: usize) {
             }
         }
         CONFIGURE | PRESETS_MENU => {
-            if access(|app| app.use_webui) != Some(true) {
-                show(hwnd);
-            }
-            let editor = if id == CONFIGURE {
-                Editor::Settings
+            if access(|app| app.use_webui) == Some(true) {
+                let panel = if id == CONFIGURE { "settings" } else { "wheel" };
+                show_ui_panel(hwnd, Some(panel));
             } else {
-                Editor::Wheel
-            };
-            management::run(hwnd, management::Action::Editor(editor));
+                show(hwnd);
+                let editor = if id == CONFIGURE {
+                    Editor::Settings
+                } else {
+                    Editor::Wheel
+                };
+                management::run(hwnd, management::Action::Editor(editor));
+            }
         }
         STATUS => {
             if let Some(text) = access(|app| {

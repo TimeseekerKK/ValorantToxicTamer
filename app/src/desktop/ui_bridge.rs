@@ -6,10 +6,10 @@ use std::{
     process::{Child, Command},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    thread,
+    thread::{self, JoinHandle},
     time::Duration,
 };
 use tokio::{
@@ -176,7 +176,7 @@ async fn serve_pipe<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 }
 
 impl UiHost {
-    pub fn open(hwnd: HWND, focus_search: bool) -> Result<Self> {
+    pub fn open(hwnd: HWND, panel: Option<&str>) -> Result<Self> {
         let token = random_hex(32)?;
         let suffix = random_hex(8)?;
         let pipe_name = format!(r"\\.\pipe\VTT-UI-{suffix}");
@@ -195,7 +195,15 @@ impl UiHost {
         cmd.arg("--ui")
             .env("VTT_UI_PIPE", &pipe_name)
             .env("VTT_UI_TOKEN", &token)
-            .env("VTT_UI_FOCUS_SEARCH", if focus_search { "1" } else { "0" });
+            .env(
+                "VTT_UI_FOCUS_SEARCH",
+                if panel == Some("search") { "1" } else { "0" },
+            );
+        if let Some(p) = panel
+            && p != "search"
+        {
+            cmd.env("VTT_UI_OPEN_PANEL", p);
+        }
         let child = cmd.spawn()?;
         let (inbox_tx, inbox) = mpsc::sync_channel(64);
         let (event_tx, event_rx) = tokio_mpsc::unbounded_channel();
@@ -254,10 +262,13 @@ impl UiHost {
             .send(format!("{}\n", json!({"event": "state_changed"})));
     }
 
-    pub fn focus(&self, search: bool) {
-        let _ = self
-            .events
-            .send(format!("{}\n", json!({"event": "focus", "search": search})));
+    pub fn focus(&self, panel: Option<&str>) {
+        let search = panel == Some("search");
+        let open_panel = panel.filter(|p| *p != "search");
+        let _ = self.events.send(format!(
+            "{}\n",
+            json!({"event": "focus", "search": search, "panel": open_panel})
+        ));
     }
 
     pub fn shutdown(&mut self) {
@@ -282,6 +293,244 @@ impl UiHost {
             let _ = worker.join();
         }
     }
+}
+
+pub(super) struct WebImport {
+    filename: String,
+    snapshot: Arc<Library>,
+    cancel: Arc<AtomicBool>,
+    worker: Option<JoinHandle<std::io::Result<vtt_storage::Import>>>,
+    ready: Option<vtt_storage::Import>,
+    error: Option<String>,
+}
+
+impl Drop for WebImport {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl WebImport {
+    fn start(view: &View, path: &Path) -> Result<Self> {
+        let snapshot = view.session.snapshot();
+        let library = Arc::clone(&snapshot);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let filename = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let path_owned = path.to_path_buf();
+        let worker = thread::Builder::new()
+            .name("vtt-import".into())
+            .spawn(move || {
+                let file = fs::File::open(path_owned)?;
+                vtt_storage::import_txt(file, &library, || flag.load(Ordering::Relaxed))
+            })?;
+        Ok(Self {
+            filename,
+            snapshot,
+            cancel,
+            worker: Some(worker),
+            ready: None,
+            error: None,
+        })
+    }
+
+    fn poll_state(&mut self) -> Value {
+        if let Some(worker) = &self.worker {
+            if !worker.is_finished() {
+                return json!({
+                    "status": "loading",
+                    "filename": self.filename,
+                });
+            }
+            let finished = self.worker.take().expect("worker present");
+            match finished.join() {
+                Ok(Ok(data)) => {
+                    self.ready = Some(data);
+                }
+                Ok(Err(e)) => {
+                    self.error = Some(e.to_string());
+                }
+                Err(_) => {
+                    self.error = Some("读取 TXT 的任务意外结束".into());
+                }
+            }
+        }
+        if let Some(err) = &self.error {
+            return json!({
+                "status": "error",
+                "filename": self.filename,
+                "error": err,
+            });
+        }
+        if let Some(data) = &self.ready {
+            let total = data.count(false);
+            let unique_count = data.count(true);
+            let duplicate_count = total.saturating_sub(unique_count);
+            let preview: Vec<Value> = data
+                .preview()
+                .take(5)
+                .map(|(text, duplicate)| {
+                    let mut chars = text.chars();
+                    let mut excerpt: String = chars.by_ref().take(120).collect();
+                    if chars.next().is_some() {
+                        excerpt.push('…');
+                    }
+                    json!({
+                        "text": excerpt,
+                        "duplicate": duplicate,
+                    })
+                })
+                .collect();
+            return json!({
+                "status": "ready",
+                "filename": self.filename,
+                "total": total,
+                "unique_count": unique_count,
+                "duplicate_count": duplicate_count,
+                "preview": preview,
+            });
+        }
+        json!({
+            "status": "idle",
+            "filename": self.filename,
+        })
+    }
+}
+
+enum WebUpdateOutcome {
+    Checked(Option<crate::updates::Release>),
+    Verified(crate::updates::Package),
+}
+
+pub(super) struct WebUpdate {
+    preferences: vtt_storage::preferences::Preferences,
+    worker: Option<JoinHandle<std::result::Result<WebUpdateOutcome, String>>>,
+    cancel: Arc<crate::updates::Cancel>,
+    received: Arc<AtomicU64>,
+    expected: u64,
+    available: Option<crate::updates::Release>,
+    verified: Option<crate::updates::Package>,
+    phase: &'static str,
+    message: String,
+}
+
+impl Drop for WebUpdate {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl WebUpdate {
+    fn new(app: &mut Desktop) -> Result<Self> {
+        let dir = app.local.as_ref().ok_or("未打开本地消息库。")?.dir.clone();
+        let preferences = vtt_storage::preferences::Preferences::load(&dir);
+        if preferences.invalid {
+            app.journal.event("update", "更新设置读取失败，暂用正式版");
+        }
+        Ok(Self {
+            preferences,
+            worker: None,
+            cancel: Arc::new(crate::updates::Cancel::default()),
+            received: Arc::new(AtomicU64::new(0)),
+            expected: 0,
+            available: None,
+            verified: None,
+            phase: "idle",
+            message: format!("点击「检查更新」后才会联网。\n{}", crate::updates::FEED),
+        })
+    }
+
+    fn poll(&mut self, app: &mut Desktop) {
+        let Some(worker) = &self.worker else {
+            return;
+        };
+        if !worker.is_finished() {
+            return;
+        }
+        let result = self
+            .worker
+            .take()
+            .expect("worker present")
+            .join()
+            .unwrap_or_else(|_| Err("更新任务异常退出。".into()));
+        app.journal.event(
+            "update",
+            match &result {
+                Ok(WebUpdateOutcome::Checked(_)) => "检查完成",
+                Ok(WebUpdateOutcome::Verified(_)) => "校验完成",
+                Err(_) => "检查或下载失败",
+            },
+        );
+        match result {
+            Ok(WebUpdateOutcome::Checked(None)) => {
+                self.phase = "up_to_date";
+                self.message = "当前渠道没有可用更新。".to_owned();
+            }
+            Ok(WebUpdateOutcome::Checked(Some(r))) => {
+                self.phase = "available";
+                self.message = format!("发现可用版本 {}（{} 字节）", r.version, r.size);
+                self.available = Some(r);
+            }
+            Ok(WebUpdateOutcome::Verified(p)) => {
+                self.phase = "verified";
+                self.message = format!(
+                    "{} 安装包已通过大小、EXE 文件头和 SHA-256 校验。",
+                    p.version()
+                );
+                self.verified = Some(p);
+            }
+            Err(e) => {
+                self.phase = "error";
+                self.message = e;
+            }
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        use vtt_storage::preferences::Channel;
+        let available = self.available.as_ref().map(|r| {
+            let downgrade =
+                crate::updates::downgrade(crate::updates::CURRENT, &r.version).unwrap_or(false);
+            json!({
+                "version": r.version,
+                "url": r.url,
+                "size": r.size,
+                "digest": r.digest,
+                "downgrade_warning": downgrade,
+            })
+        });
+        let verified = self.verified.as_ref().map(|p| {
+            let downgrade =
+                crate::updates::downgrade(crate::updates::CURRENT, p.version()).unwrap_or(false);
+            json!({
+                "version": p.version(),
+                "downgrade_warning": downgrade,
+            })
+        });
+        json!({
+            "current": crate::updates::CURRENT,
+            "feed": crate::updates::FEED,
+            "channel": if self.preferences.channel == Channel::Beta { "beta" } else { "stable" },
+            "invalid_prefs": self.preferences.invalid,
+            "busy": self.worker.is_some(),
+            "phase": self.phase,
+            "message": self.message,
+            "received": self.received.load(Ordering::Relaxed),
+            "expected": self.expected,
+            "available": available,
+            "verified": verified,
+        })
+    }
+}
+
+fn ensure_web_update(app: &mut Desktop) -> Result<()> {
+    if app.webui_update.is_none() {
+        app.webui_update = Some(WebUpdate::new(app)?);
+    }
+    Ok(())
 }
 
 fn next_row(session: &vtt_core::Session) -> Option<usize> {
@@ -995,6 +1244,240 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
                 Err(e) => err(&e.to_string()),
             }
         }
+        "clear_messages" => {
+            if !app.view.local {
+                return err("只读预览模式不支持此操作");
+            }
+            if app.sender.busy() {
+                return err("输入中，请稍后再试");
+            }
+            let Some(category) = params.get("category").and_then(Value::as_str) else {
+                return err("缺少目标类别");
+            };
+            let Some(revision) = params.get("revision").and_then(Value::as_u64) else {
+                return err("缺少消息库版本号");
+            };
+            let Some(expected_count) = params
+                .get("expected_count")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+            else {
+                return err("缺少待清空数量");
+            };
+            if expected_count == 0 {
+                return err("当前范围没有可清空的消息");
+            }
+            if app.view.filter != category
+                || app.view.session.revision() != revision
+                || app.view.session.count(category) != expected_count
+            {
+                return err("消息库或当前类别已更改，已取消清空。");
+            }
+            match app.change(Change::Clear(category.to_owned())) {
+                Ok(()) => ok(build_snapshot(app)),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "import_txt_poll" => {
+            let Some(imp) = app.webui_import.as_mut() else {
+                return ok(json!({"status": "idle"}));
+            };
+            ok(imp.poll_state())
+        }
+        "import_txt_cancel" => {
+            app.webui_import = None;
+            ok(json!({"cancelled": true}))
+        }
+        "import_txt_commit" => {
+            if !app.view.local {
+                return err("只读预览模式不支持导入");
+            }
+            let Some(cat_id) = params.get("category").and_then(Value::as_str) else {
+                return err("缺少目标类别");
+            };
+            let skip = params
+                .get("skip_duplicates")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let Some(mut imp) = app.webui_import.take() else {
+                return err("没有待确认的导入预览");
+            };
+            if !Arc::ptr_eq(&imp.snapshot, &app.view.session.snapshot()) {
+                return err("预览期间消息库发生变化，请重新导入。");
+            }
+            let Some(cat_name) = imp
+                .snapshot
+                .categories
+                .iter()
+                .find(|c| c.id == cat_id)
+                .map(|c| c.name.clone())
+            else {
+                app.webui_import = Some(imp);
+                return err("目标类别不存在");
+            };
+            let Some(ready) = imp.ready.take() else {
+                app.webui_import = Some(imp);
+                return err("TXT 文件尚未读取完成");
+            };
+            let rows = ready.into_messages(skip);
+            let count = rows.len();
+            if count == 0 {
+                app.webui_import = Some(imp);
+                return err("没有可追加的消息");
+            }
+            match app.change(Change::Append(cat_id.to_owned(), rows)) {
+                Ok(()) => {
+                    app.view.status = format!("已向「{cat_name}」追加 {count} 条消息。");
+                    ok(build_snapshot(app))
+                }
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "update_state" => {
+            if !app.view.local {
+                return err("只读预览模式不支持检查更新");
+            }
+            if let Err(e) = ensure_web_update(app) {
+                return err(&e.to_string());
+            }
+            let mut st = app.webui_update.take().expect("update initialized");
+            st.poll(app);
+            let payload = st.to_json();
+            app.webui_update = Some(st);
+            ok(payload)
+        }
+        "update_set_channel" => {
+            use vtt_storage::preferences::Channel;
+            if !app.view.local {
+                return err("只读预览模式不支持检查更新");
+            }
+            if let Err(e) = ensure_web_update(app) {
+                return err(&e.to_string());
+            }
+            let dir = app.local.as_ref().expect("local").dir.clone();
+            let repair = params
+                .get("repair")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let requested = match params.get("channel").and_then(Value::as_str) {
+                Some("beta") => Channel::Beta,
+                _ => Channel::Stable,
+            };
+            let st = app.webui_update.as_mut().expect("update initialized");
+            if st.worker.is_some() {
+                return err("更新任务进行中，请稍候");
+            }
+            let channel = if repair { Channel::Stable } else { requested };
+            if !(repair && !st.preferences.invalid)
+                && (st.preferences.channel != channel || st.preferences.invalid)
+            {
+                match st.preferences.save(&dir, channel) {
+                    Ok(backup) => {
+                        app.journal.event("update", "更新设置已保存");
+                        st.available = None;
+                        st.verified = None;
+                        st.phase = "idle";
+                        st.message = match backup {
+                            Some(p) => format!("已修复设置，原文件已备份到 {}", p.display()),
+                            None => format!("已切换更新渠道。\n{}", crate::updates::FEED),
+                        };
+                    }
+                    Err(e) => {
+                        app.journal.event("update", "更新设置保存失败");
+                        return err(&format!("无法保存更新设置，仍使用原渠道。{e}"));
+                    }
+                }
+            }
+            ok(st.to_json())
+        }
+        "update_check" => {
+            if !app.view.local {
+                return err("只读预览模式不支持检查更新");
+            }
+            if let Err(e) = ensure_web_update(app) {
+                return err(&e.to_string());
+            }
+            let st = app.webui_update.as_mut().expect("update initialized");
+            if st.worker.is_some() {
+                return err("已有更新任务正在进行");
+            }
+            st.available = None;
+            st.verified = None;
+            st.expected = 0;
+            st.received.store(0, Ordering::Relaxed);
+            st.cancel = Arc::new(crate::updates::Cancel::default());
+            let cancel = Arc::clone(&st.cancel);
+            let channel = st.preferences.channel.key();
+            app.journal.event("update", "开始检查");
+            st.phase = "checking";
+            st.message = "正在检查更新清单…".into();
+            match thread::Builder::new()
+                .name("vtt-update".into())
+                .spawn(move || {
+                    crate::updates::online(channel, &cancel)
+                        .map(WebUpdateOutcome::Checked)
+                        .map_err(|e| e.to_string())
+                }) {
+                Ok(worker) => st.worker = Some(worker),
+                Err(e) => {
+                    st.phase = "error";
+                    st.message = e.to_string();
+                }
+            }
+            ok(st.to_json())
+        }
+        "update_download" => {
+            if !app.view.local {
+                return err("只读预览模式不支持下载更新");
+            }
+            if let Err(e) = ensure_web_update(app) {
+                return err(&e.to_string());
+            }
+            let st = app.webui_update.as_mut().expect("update initialized");
+            if st.worker.is_some() {
+                return err("已有更新任务正在进行");
+            }
+            let Some(release) = st.available.take() else {
+                return err("请先检查更新。");
+            };
+            st.verified = None;
+            st.expected = release.size;
+            st.received.store(0, Ordering::Relaxed);
+            st.cancel = Arc::new(crate::updates::Cancel::default());
+            let cancel = Arc::clone(&st.cancel);
+            let received = Arc::clone(&st.received);
+            app.journal.event("update", "开始下载");
+            st.phase = "downloading";
+            st.message = "正在下载并校验安装包…".into();
+            match thread::Builder::new()
+                .name("vtt-update".into())
+                .spawn(move || {
+                    crate::updates::Package::download(release, &cancel, &received)
+                        .map(WebUpdateOutcome::Verified)
+                        .map_err(|e| e.to_string())
+                }) {
+                Ok(worker) => st.worker = Some(worker),
+                Err(e) => {
+                    st.phase = "error";
+                    st.message = e.to_string();
+                }
+            }
+            ok(st.to_json())
+        }
+        "update_cancel" => {
+            app.webui_update = None;
+            ok(json!({"cancelled": true}))
+        }
+        "update_install" => {
+            let Some(st) = app.webui_update.as_mut() else {
+                return err("没有通过校验的更新包。");
+            };
+            let Some(package) = st.verified.take() else {
+                return err("没有通过校验的更新包。");
+            };
+            app.update = Some(package);
+            ok(json!({"installing": true}))
+        }
         _ => err("未知指令"),
     }
 }
@@ -1009,7 +1492,56 @@ pub(super) fn dispatch(hwnd: HWND) {
         }
     });
     for call in pending {
+        if call.method == "import_txt_pick" {
+            let guard = access(|app| {
+                if !app.view.local {
+                    return Err("只读预览模式不支持导入");
+                }
+                if app.modal || app.sender.busy() {
+                    return Err("当前有未完成的操作");
+                }
+                app.modal = true;
+                Ok(())
+            });
+            let response = match guard {
+                None => json!({"ok": false, "error": "窗口不可用"}),
+                Some(Err(msg)) => json!({"ok": false, "error": msg}),
+                Some(Ok(())) => {
+                    let picked = management::choose(hwnd, false, true);
+                    access(|app| app.modal = false);
+                    match picked {
+                        Ok(None) => json!({"ok": true, "result": {"cancelled": true}}),
+                        Ok(Some(path)) => access(|app| match WebImport::start(&app.view, &path) {
+                            Ok(imp) => {
+                                let filename = imp.filename.clone();
+                                let default_cat = if app.view.filter == ALL {
+                                    UNCATEGORIZED.to_owned()
+                                } else {
+                                    app.view.filter.clone()
+                                };
+                                app.webui_import = Some(imp);
+                                json!({
+                                    "ok": true,
+                                    "result": {
+                                        "cancelled": false,
+                                        "filename": filename,
+                                        "default_category": default_cat,
+                                    }
+                                })
+                            }
+                            Err(e) => json!({"ok": false, "error": e.to_string()}),
+                        })
+                        .unwrap_or_else(|| json!({"ok": false, "error": "窗口不可用"})),
+                        Err(e) => json!({"ok": false, "error": e.to_string()}),
+                    }
+                }
+            };
+            let _ = call.reply.send(response);
+            continue;
+        }
+
         let mut mutated = false;
+        let mut trigger_exit = false;
         let response = access(|app| {
             let res = handle_call(hwnd, app, &call.method, &call.params);
             mutated = matches!(
@@ -1030,13 +1562,22 @@ pub(super) fn dispatch(hwnd: HWND) {
                     | "save_wheel_presets"
                     | "mcp_toggle"
                     | "mcp_rotate"
+                    | "clear_messages"
+                    | "import_txt_commit"
             );
+            trigger_exit = call.method == "update_install"
+                && res.get("ok").and_then(Value::as_bool) == Some(true);
             res
         })
         .unwrap_or_else(|| json!({"ok": false, "error": "窗口不可用"}));
         let _ = call.reply.send(response);
         if mutated {
             tray::sync();
+        }
+        if trigger_exit {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(EXIT), LPARAM(0));
+            }
         }
     }
 }

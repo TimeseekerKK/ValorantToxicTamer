@@ -9,14 +9,14 @@ pub use renderer::*;
 
 /// RGB values shared by the Direct2D surface and native dialog controls.
 pub mod palette {
-    pub const BG: u32 = 0x0c141d;
-    pub const PANEL: u32 = 0x121e2a;
-    pub const FIELD: u32 = 0x1e2e3d;
-    pub const LINE: u32 = 0x2b3947;
-    pub const INK: u32 = 0xedf2f6;
-    pub const MUTED: u32 = 0x96a4b2;
+    pub const BG: u32 = 0xe7e3db;
+    pub const PANEL: u32 = 0xf6f4ef;
+    pub const FIELD: u32 = 0xffffff;
+    pub const LINE: u32 = 0xc9c3b8;
+    pub const INK: u32 = 0x111822;
+    pub const MUTED: u32 = 0x64707d;
     pub const ACCENT: u32 = 0xff4655;
-    pub const MINT: u32 = 0x68ded2;
+    pub const MINT: u32 = 0xff4655;
 }
 
 pub struct View {

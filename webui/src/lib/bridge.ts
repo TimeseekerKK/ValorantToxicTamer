@@ -251,5 +251,83 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
   if (method === 'open_folder') {
     return { opened: true } as T;
   }
+  if (method === 'clear_messages') {
+    return buildMockSnapshot() as T;
+  }
+  if (method === 'import_txt_pick') {
+    return {
+      cancelled: false,
+      filename: '示例话术.txt',
+      default_category: mockFilter === 'all' ? 'uncategorized' : mockFilter,
+    } as T;
+  }
+  if (method === 'import_txt_poll') {
+    return {
+      status: 'ready',
+      filename: '示例话术.txt',
+      total: 3,
+      unique_count: 2,
+      duplicate_count: 1,
+      preview: [
+        { text: '打得好兄弟，下把继续稳住，我们节奏很好！', duplicate: true },
+        { text: '下回合我帮你们架过点烟，放心拉。', duplicate: false },
+        { text: '经济局先保甲，下把全起道具。', duplicate: false },
+      ],
+    } as T;
+  }
+  if (method === 'import_txt_commit') {
+    return buildMockSnapshot() as T;
+  }
+  if (method === 'import_txt_cancel') {
+    return { cancelled: true } as T;
+  }
+  if (method === 'update_state') {
+    return {
+      current: '0.1.0-dev',
+      feed: 'https://github.com/TimeseekerKK/ValorantToxicTamer/releases',
+      channel: 'stable',
+      invalid_prefs: false,
+      busy: false,
+      phase: 'idle',
+      message: '点击「检查更新」后才会联网。（演示模式）',
+      received: 0,
+      expected: 0,
+      available: null,
+      verified: null,
+    } as T;
+  }
+  if (method === 'update_set_channel') {
+    return {
+      current: '0.1.0-dev',
+      feed: 'https://github.com/TimeseekerKK/ValorantToxicTamer/releases',
+      channel: params.channel === 'beta' ? 'beta' : 'stable',
+      invalid_prefs: false,
+      busy: false,
+      phase: 'idle',
+      message: '已切换更新渠道。（演示模式）',
+      received: 0,
+      expected: 0,
+      available: null,
+      verified: null,
+    } as T;
+  }
+  if (method === 'update_check') {
+    return {
+      current: '0.1.0-dev',
+      feed: 'https://github.com/TimeseekerKK/ValorantToxicTamer/releases',
+      channel: 'stable',
+      invalid_prefs: false,
+      busy: false,
+      phase: 'up_to_date',
+      message: '当前渠道没有可用更新。（演示模式）',
+      received: 0,
+      expected: 0,
+      available: null,
+      verified: null,
+    } as T;
+  }
+  if (method === 'update_cancel') {
+    return { cancelled: true } as T;
+  }
   return { preview: mockMessages.slice(0, 5) } as T;
 }

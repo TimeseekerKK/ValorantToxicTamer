@@ -40,6 +40,8 @@ struct Desktop {
     paint: Option<Renderer>,
     use_webui: bool,
     ui: Option<ui_bridge::UiHost>,
+    webui_import: Option<ui_bridge::WebImport>,
+    webui_update: Option<ui_bridge::WebUpdate>,
     tray: Option<Tray>,
     edit: HWND,
     font: HFONT,
@@ -193,6 +195,8 @@ impl Desktop {
         }
     }
     fn stop(&mut self) {
+        self.webui_import = None;
+        self.webui_update = None;
         if let Some(mut ui) = self.ui.take() {
             ui.shutdown();
         }
@@ -385,18 +389,22 @@ fn show(hwnd: HWND) {
 }
 
 fn show_ui(hwnd: HWND, focus_search: bool) {
+    show_ui_panel(hwnd, focus_search.then_some("search"));
+}
+
+fn show_ui_panel(hwnd: HWND, panel: Option<&str>) {
     let webui = access(|app| {
         if !app.use_webui {
             return Ok(false);
         }
         if let Some(ui) = app.ui.as_mut() {
             if ui.is_alive() {
-                ui.focus(focus_search);
+                ui.focus(panel);
                 return Ok(true);
             }
             app.ui = None;
         }
-        match ui_bridge::UiHost::open(hwnd, focus_search) {
+        match ui_bridge::UiHost::open(hwnd, panel) {
             Ok(host) => {
                 app.ui = Some(host);
                 Ok(true)
@@ -684,6 +692,8 @@ fn create_with_log(
             paint: None,
             use_webui,
             ui: None,
+            webui_import: None,
+            webui_update: None,
             tray: Tray::register(hwnd, icon),
             edit,
             font,

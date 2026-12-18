@@ -12,7 +12,10 @@
   import SettingsDrawer from './lib/components/SettingsDrawer.svelte';
   import WheelPresetsDrawer from './lib/components/WheelPresetsDrawer.svelte';
   import McpDrawer from './lib/components/McpDrawer.svelte';
+  import ImportTxtDrawer from './lib/components/ImportTxtDrawer.svelte';
+  import UpdateDrawer from './lib/components/UpdateDrawer.svelte';
   import ConfirmModal from './lib/components/ConfirmModal.svelte';
+  import ClearConfirmModal from './lib/components/ClearConfirmModal.svelte';
 
   let snap = $state<Snapshot | null>(null);
   let filter = $state('all');
@@ -27,6 +30,9 @@
   let settingsDrawerOpen = $state(false);
   let wheelDrawerOpen = $state(false);
   let mcpDrawerOpen = $state(false);
+  let importDrawerOpen = $state(false);
+  let updateDrawerOpen = $state(false);
+  let clearModalOpen = $state(false);
   let deleteItems = $state<PreviewItem[]>([]);
   let deleteRevision = $state<number | null>(null);
   let toastError = $state('');
@@ -36,9 +42,20 @@
     return err instanceof Error ? err.message : String(err);
   }
 
+  function openPanel(panel: 'settings' | 'wheel' | 'mcp' | 'categories' | 'import' | 'update') {
+    msgDrawerOpen = false;
+    catDrawerOpen = panel === 'categories';
+    settingsDrawerOpen = panel === 'settings';
+    wheelDrawerOpen = panel === 'wheel';
+    mcpDrawerOpen = panel === 'mcp';
+    importDrawerOpen = panel === 'import';
+    updateDrawerOpen = panel === 'update';
+  }
+
   function invalidateStaleRowUi() {
     const hadEditing = msgDrawerOpen && editingItem !== null;
     const hadDelete = deleteItems.length > 0;
+    const hadClear = clearModalOpen;
     if (hadEditing) {
       msgDrawerOpen = false;
       editingItem = null;
@@ -48,8 +65,11 @@
       deleteItems = [];
       deleteRevision = null;
     }
-    if (hadEditing || hadDelete) {
-      toastError = '消息库已被其他操作更新，已关闭当前编辑或删除确认，请重新选择。';
+    if (hadClear) {
+      clearModalOpen = false;
+    }
+    if (hadEditing || hadDelete || hadClear) {
+      toastError = '消息库已被其他操作更新，已关闭当前编辑或确认弹窗，请重新选择。';
     }
   }
 
@@ -77,6 +97,10 @@
         void loadSnapshot();
       } else if (ev.event === 'focus_search') {
         focusSearchTick++;
+      } else if (ev.event === 'open_panel' && ev.panel) {
+        if (ev.panel === 'settings' || ev.panel === 'wheel' || ev.panel === 'mcp') {
+          openPanel(ev.panel);
+        }
       }
     });
     return unsub;
@@ -176,10 +200,13 @@
           clearCount={snap.clear_count}
           mcpActive={snap.mcp_active}
           onFilterChange={(f) => void handleFilterChange(f)}
-          onOpenCategories={() => (catDrawerOpen = true)}
-          onOpenWheelPresets={() => (wheelDrawerOpen = true)}
-          onOpenMcp={() => (mcpDrawerOpen = true)}
-          onOpenSettings={() => (settingsDrawerOpen = true)}
+          onOpenCategories={() => openPanel('categories')}
+          onOpenWheelPresets={() => openPanel('wheel')}
+          onOpenMcp={() => openPanel('mcp')}
+          onOpenSettings={() => openPanel('settings')}
+          onOpenImportTxt={() => openPanel('import')}
+          onOpenUpdate={() => openPanel('update')}
+          onOpenClear={() => (clearModalOpen = true)}
           onOpenNative={(target) => void openNative(target)}
         />
       {/if}
@@ -282,7 +309,7 @@
       open={settingsDrawerOpen}
       onClose={() => (settingsDrawerOpen = false)}
       onSaved={loadSnapshot}
-      onOpenMcp={() => (mcpDrawerOpen = true)}
+      onOpenMcp={() => openPanel('mcp')}
     />
 
     <WheelPresetsDrawer
@@ -296,6 +323,18 @@
       open={mcpDrawerOpen}
       onClose={() => (mcpDrawerOpen = false)}
       onSync={loadSnapshot}
+    />
+
+    <ImportTxtDrawer
+      open={importDrawerOpen}
+      categories={snap.categories}
+      onClose={() => (importDrawerOpen = false)}
+      onCommitted={loadSnapshot}
+    />
+
+    <UpdateDrawer
+      open={updateDrawerOpen}
+      onClose={() => (updateDrawerOpen = false)}
     />
 
     <ConfirmModal
@@ -312,6 +351,25 @@
         deleteItems = [];
         deleteRevision = null;
         await callAndSync('delete_messages', { rows, revision });
+      }}
+    />
+
+    <ClearConfirmModal
+      open={clearModalOpen}
+      clearLabel={snap.clear_label}
+      clearCount={snap.clear_count}
+      onCancel={() => (clearModalOpen = false)}
+      onConfirm={async () => {
+        await callAndSync(
+          'clear_messages',
+          {
+            category: filter,
+            revision: snap!.revision,
+            expected_count: snap!.clear_count,
+          },
+          true,
+        );
+        clearModalOpen = false;
       }}
     />
   {:else}

@@ -43,7 +43,7 @@ fn configure(hwnd: HWND, dark: bool) {
         if !SetWindowSubclass(hwnd, Some(dialog), 1, dark as usize).as_bool() {
             return;
         }
-        let flag = dark as i32;
+        let flag: i32 = 0;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -258,9 +258,9 @@ fn draw(hwnd: HWND, dc: HDC, combo: bool) {
         let ink = if disabled {
             MUTED
         } else if surface == MINT {
-            BG
+            FIELD
         } else if GetDlgCtrlID(hwnd) == 3 {
-            0xff858f
+            0xd92b3b
         } else {
             INK
         };
@@ -312,7 +312,7 @@ fn draw(hwnd: HWND, dc: HDC, combo: bool) {
                     x: unit + x * size / 10,
                     y: top + y * size / 10,
                 };
-                stroke([point(2, 5), point(4, 7), point(8, 2)], BG);
+                stroke([point(2, 5), point(4, 7), point(8, 2)], FIELD);
             }
             label.left = size + height / 2;
         } else if combo {

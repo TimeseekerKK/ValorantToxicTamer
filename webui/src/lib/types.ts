@@ -77,6 +77,43 @@ export interface McpState {
   history: string;
 }
 
+export interface ImportPreviewItem {
+  text: string;
+  duplicate: boolean;
+}
+
+export interface ImportPollResult {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  filename?: string;
+  total?: number;
+  unique_count?: number;
+  duplicate_count?: number;
+  preview?: ImportPreviewItem[];
+  error?: string;
+}
+
+export interface UpdateReleaseInfo {
+  version: string;
+  url?: string;
+  size?: number;
+  digest?: string;
+  downgrade_warning: boolean;
+}
+
+export interface UpdateState {
+  current: string;
+  feed: string;
+  channel: 'stable' | 'beta';
+  invalid_prefs: boolean;
+  busy: boolean;
+  phase: 'idle' | 'checking' | 'available' | 'up_to_date' | 'downloading' | 'verified' | 'error';
+  message: string;
+  received: number;
+  expected: number;
+  available: UpdateReleaseInfo | null;
+  verified: { version: string; downgrade_warning: boolean } | null;
+}
+
 export interface PageResult {
   total: number;
   scope_count: number;
@@ -87,6 +124,7 @@ export interface PageResult {
 }
 
 export interface DaemonEvent {
-  event: 'state_changed' | 'focus_search' | 'focus' | 'shutdown';
+  event: 'state_changed' | 'focus_search' | 'focus' | 'open_panel' | 'shutdown';
   search?: boolean;
+  panel?: string;
 }

@@ -159,17 +159,16 @@ impl Renderer {
         } else {
             let overlay = Layout::default();
             unsafe {
-                self.target.FillEllipse(
-                    &D2D1_ELLIPSE {
-                        point: Vector2 {
-                            X: overlay.cx,
-                            Y: overlay.cy,
-                        },
-                        radiusX: 80.,
-                        radiusY: 80.,
+                let ellipse = D2D1_ELLIPSE {
+                    point: Vector2 {
+                        X: overlay.cx,
+                        Y: overlay.cy,
                     },
-                    self.ink(BG),
-                );
+                    radiusX: 80.,
+                    radiusY: 80.,
+                };
+                self.target.FillEllipse(&ellipse, self.ink(BG));
+                self.target.DrawEllipse(&ellipse, self.ink(LINE), 1.5, None);
             }
             self.wheel(view, overlay, true)
         };
@@ -205,18 +204,20 @@ impl Renderer {
                 (layout.presets, "轮盘"),
                 (layout.add, "＋ 新增"),
             ] {
-                self.fill(
-                    bounds,
-                    if bounds == layout.add {
-                        0xa9253a
-                    } else {
-                        0x253646
-                    },
-                );
-                self.label(bounds, caption, 14, INK, true)?;
+                let is_add = bounds == layout.add;
+                self.fill(bounds, if is_add { ACCENT } else { FIELD });
+                self.label(bounds, caption, 14, if is_add { FIELD } else { INK }, true)?;
             }
         }
-        self.fill(layout.next, 0x253646);
+        let pause_bg = if !view.enabled {
+            FIELD
+        } else if view.paused {
+            INK
+        } else {
+            ACCENT
+        };
+        let pause_fg = if !view.enabled { INK } else { FIELD };
+        self.fill(layout.next, pause_bg);
         self.label(
             layout.next,
             if !view.enabled {
@@ -227,16 +228,16 @@ impl Renderer {
                 "暂停发送"
             },
             15,
-            INK,
+            pause_fg,
             true,
         )?;
         let ready = view.wheel.selection(&view.session).is_some();
-        self.fill(layout.apply, if ready { 0xa9253a } else { LINE });
+        self.fill(layout.apply, if ready { ACCENT } else { LINE });
         self.label(
             layout.apply,
             "应用轮盘选择",
             15,
-            if ready { INK } else { MUTED },
+            if ready { FIELD } else { MUTED },
             true,
         )?;
         self.fill([0., 78., layout.width, 1.], LINE);
@@ -250,7 +251,7 @@ impl Renderer {
             self.label(layout.clear, "清除", 14, MINT, true)?;
         }
         if view.local {
-            self.fill(layout.filter, 0x253646);
+            self.fill(layout.filter, FIELD);
             self.label(
                 [396. + left, 108., 105., 46.],
                 view.session
@@ -261,20 +262,20 @@ impl Renderer {
                 INK,
                 false,
             )?;
-            self.label([503. + left, 108., 22., 46.], "▾", 15, MINT, true)?;
+            self.label([503. + left, 108., 22., 46.], "▾", 15, ACCENT, true)?;
         }
         if view.local && view.marked.is_empty() && !view.rows.is_empty() {
-            self.fill(MARKS, 0x253646);
+            self.fill(MARKS, FIELD);
             self.label(MARKS, &format!("{}  ▾", view.result_count()), 14, INK, true)?;
         } else if view.marked.is_empty() {
             self.label(MARKS, &view.result_count(), 15, MUTED, false)?;
         } else {
-            self.fill(MARKS, 0x23524f);
+            self.fill(MARKS, ACCENT);
             self.label(
                 MARKS,
                 &format!("已选 {}  ▾", view.marked.len()),
                 14,
-                MINT,
+                FIELD,
                 true,
             )?;
         }
@@ -294,7 +295,7 @@ impl Renderer {
             let middle = y + (layout.row_height - 44.) / 2.;
             self.fill(
                 [29., y, layout.list_width, layout.row_height - 2.],
-                if active { 0x392330 } else { PANEL },
+                if active { 0xfce8ea } else { PANEL },
             );
             if active {
                 self.fill([29., y, 3., layout.row_height - 2.], ACCENT)
@@ -313,12 +314,12 @@ impl Renderer {
                 let selected = view.marked.contains(&row);
                 self.fill(
                     [40., middle + 13., 15., 15.],
-                    if selected { MINT } else { 0x526272 },
+                    if selected { ACCENT } else { 0xb0a99d },
                 );
                 if selected {
-                    self.label([40., middle + 12., 15., 16.], "✓", 13, BG, true)?
+                    self.label([40., middle + 12., 15., 16.], "✓", 13, FIELD, true)?
                 } else {
-                    self.fill([41., middle + 14., 13., 13.], PANEL)
+                    self.fill([41., middle + 14., 13., 13.], FIELD)
                 }
             }
             self.label(
@@ -365,8 +366,8 @@ impl Renderer {
             self.fill(actions.clear, FIELD);
             self.label(actions.clear, "清除关键词", 14, INK, true)?;
             if let Some(all) = actions.all {
-                self.fill(all, 0x23524f);
-                self.label(all, "搜索全部类别", 14, MINT, true)?;
+                self.fill(all, ACCENT);
+                self.label(all, "搜索全部类别", 14, FIELD, true)?;
             }
         } else if view.rows.is_empty() {
             self.label(
@@ -385,7 +386,7 @@ impl Renderer {
             let height = layout.row_height * layout.rows as f32;
             let thumb = (height * layout.rows as f32 / view.rows.len() as f32).max(18.);
             let start = (height - thumb) * view.top as f32 / (view.rows.len() - layout.rows) as f32;
-            self.fill([537. + left, ROW_Y + start, 4., thumb], 0x546778);
+            self.fill([537. + left, ROW_Y + start, 4., thumb], 0xb0a99d);
         }
         let filtered = !session.selected().is_empty();
         let left_width = left + if filtered { 376. } else { 500. };
@@ -406,8 +407,8 @@ impl Renderer {
             false,
         )?;
         if filtered {
-            self.fill(layout.use_all, 0x23524f);
-            self.label(layout.use_all, "切回全部消息", 14, MINT, true)?;
+            self.fill(layout.use_all, INK);
+            self.label(layout.use_all, "切回全部消息", 14, FIELD, true)?;
         }
         self.fill([0., 664. + dy, layout.width, 46.], PANEL);
         let mode = view.mode_label();
@@ -484,26 +485,28 @@ impl Renderer {
                 self.target.FillGeometry(
                     &sector,
                     self.ink(if hovered {
-                        0x472a36
+                        ACCENT
                     } else if disabled {
-                        PANEL
+                        BG
                     } else if active {
-                        0x173537
+                        INK
                     } else {
-                        0x16232f
+                        FIELD
                     }),
                     None,
                 );
                 self.target.DrawGeometry(
                     &sector,
                     self.ink(if hovered {
-                        ACCENT
+                        0xd42838
                     } else if active {
-                        MINT
+                        INK
+                    } else if disabled {
+                        LINE
                     } else {
-                        0x465667
+                        0xb8b1a5
                     }),
-                    if hovered { 2.5 } else { 1. },
+                    if hovered { 2.2 } else { 1.1 },
                     None,
                 );
             }
@@ -525,7 +528,13 @@ impl Renderer {
                 ],
                 lib.category_name(id).unwrap_or(""),
                 16,
-                if disabled { MUTED } else { INK },
+                if disabled {
+                    MUTED
+                } else if hovered || active {
+                    FIELD
+                } else {
+                    INK
+                },
                 true,
             )?;
             if let Some(pos) = mark {
@@ -533,7 +542,7 @@ impl Renderer {
                     [p.X - 18., p.Y + 3., 36., 22.],
                     &(pos + 1).to_string(),
                     15,
-                    MINT,
+                    if hovered { FIELD } else { ACCENT },
                     true,
                 )?;
             }
@@ -581,6 +590,10 @@ impl Renderer {
         let [px, py, pw, ph] = layout.preview;
         let line_height = (ph - 44.) / 5.;
         self.fill(layout.preview, PANEL);
+        unsafe {
+            self.target
+                .DrawRectangle(&rect(layout.preview), self.ink(LINE), 1., None);
+        }
         self.label(
             [px + 16., py + 3., 180., 35.],
             "接下来 5 条",
@@ -613,7 +626,7 @@ impl Renderer {
                 [px + 17., y, 24., line_height],
                 &(index + 1).to_string(),
                 13,
-                MUTED,
+                if index == 0 { ACCENT } else { MUTED },
                 false,
             )?;
             self.label(

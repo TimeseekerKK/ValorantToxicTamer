@@ -16,6 +16,9 @@
     onOpenWheelPresets: () => void;
     onOpenMcp: () => void;
     onOpenSettings: () => void;
+    onOpenImportTxt: () => void;
+    onOpenUpdate: () => void;
+    onOpenClear: () => void;
     onOpenNative: (target: string) => void;
   }
 
@@ -32,6 +35,9 @@
     onOpenWheelPresets,
     onOpenMcp,
     onOpenSettings,
+    onOpenImportTxt,
+    onOpenUpdate,
+    onOpenClear,
     onOpenNative,
   }: Props = $props();
 
@@ -125,13 +131,21 @@
             transition:fly={{ y: 6, duration: 140 }}
             class="card-elevated absolute bottom-full left-0 z-30 mb-1.5 w-52 rounded-[5px] py-1 shadow-xl"
           >
+            <button
+              type="button"
+              onclick={() => {
+                fileMenuOpen = false;
+                onOpenImportTxt();
+              }}
+              class="flex w-full items-center px-3 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface-hover"
+            >
+              导入 TXT…
+            </button>
             {#each [
-              ['import_txt', '导入 TXT…'],
               ['export_txt', '导出 TXT…'],
               ['backup_json', '备份消息库为 JSON'],
               ['restore_json', '从 JSON 恢复消息库'],
               ['import_legacy', '导入旧版数据（空目录）'],
-              ['update', '检查更新…'],
             ] as [target, label]}
               <button
                 type="button"
@@ -144,13 +158,23 @@
                 {label}
               </button>
             {/each}
+            <button
+              type="button"
+              onclick={() => {
+                fileMenuOpen = false;
+                onOpenUpdate();
+              }}
+              class="flex w-full items-center px-3 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface-hover"
+            >
+              检查更新…
+            </button>
             <div class="my-1 border-t border-hairline"></div>
             <button
               type="button"
               disabled={clearCount === 0}
               onclick={() => {
                 fileMenuOpen = false;
-                onOpenNative('clear');
+                onOpenClear();
               }}
               class="flex w-full items-center px-3 py-1.5 text-left text-xs font-medium text-valorant transition-colors hover:bg-valorant/10 disabled:opacity-40"
             >

@@ -341,7 +341,7 @@ fn row_menu(hwnd: HWND, row: usize, point: Option<POINT>) -> Result<()> {
     }
 }
 
-fn choose(hwnd: HWND, save: bool, txt: bool) -> Result<Option<PathBuf>> {
+pub(super) fn choose(hwnd: HWND, save: bool, txt: bool) -> Result<Option<PathBuf>> {
     let mut buffer = vec![0u16; 32768];
     let mut file = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
