@@ -9,12 +9,26 @@ const REPARSE_POINT: u32 = 0x400;
 
 pub(super) fn lock(path: &Path) -> io::Result<File> {
     const DELETE_ON_CLOSE: u32 = 0x04000000;
-    File::options()
-        .create_new(true)
+    const OPEN_REPARSE_POINT: u32 = 0x00200000;
+    if let Ok(meta) = path.symlink_metadata()
+        && (!meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 || meta.len() > 0)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "锁文件异常或被占用，请确认程序未在运行。",
+        ));
+    }
+    let file = File::options()
+        .create(true)
         .write(true)
         .share_mode(0)
-        .custom_flags(DELETE_ON_CLOSE)
-        .open(path)
+        .custom_flags(DELETE_ON_CLOSE | OPEN_REPARSE_POINT)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 || meta.len() > 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "锁文件异常。"));
+    }
+    Ok(file)
 }
 
 fn check_directory(path: &Path) -> io::Result<()> {
@@ -130,7 +144,20 @@ impl Transfer {
         }
         empty_target(&self.target, false)?;
         if self.target.try_exists()? {
-            fs::remove_dir(&self.target)?;
+            let mut moved = Vec::new();
+            for (name, value) in FILES.iter().zip(&self.expected) {
+                if value.is_some() {
+                    let dst = self.target.join(name);
+                    if let Err(err) = fs::rename(self.stage.path().join(name), &dst) {
+                        for path in moved {
+                            let _ = fs::remove_file(path);
+                        }
+                        return Err(err);
+                    }
+                    moved.push(dst);
+                }
+            }
+            return Ok(());
         }
         fs::rename(self.stage.path(), &self.target)?;
         let _ = self.stage.keep();
@@ -213,6 +240,42 @@ mod tests {
         assert_eq!(fs::read(dest.join("keep"))?, b"original");
         assert!(!dest.join("messages.json").exists());
         assert!(!source.join("application.lock").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn zero_byte_orphan_lock_recovers_but_non_empty_lock_is_rejected() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let data = root.path().join("data");
+        fs::create_dir(&data)?;
+        let lock_path = data.join("application.lock");
+        fs::write(&lock_path, b"")?;
+        let store = Store::open(&data.join("messages.json"))?;
+        assert!(Store::open(&data.join("messages.json")).is_err());
+        drop(store);
+        assert!(!lock_path.exists());
+
+        fs::write(&lock_path, b"occupied")?;
+        assert!(Store::open(&data.join("messages.json")).is_err());
+        assert_eq!(fs::read(&lock_path)?, b"occupied");
+        Ok(())
+    }
+
+    #[test]
+    fn commit_preserves_existing_empty_target_directory() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let source = root.path().join("source");
+        let dest = root.path().join("dest");
+        fs::create_dir(&source)?;
+        fs::create_dir(&dest)?;
+        fs::write(source.join("messages.json"), r#"["保留目录"]"#)?;
+        let plan = Transfer::prepare(&source, &dest)?;
+        plan.commit()?;
+        assert!(dest.is_dir());
+        assert_eq!(
+            fs::read(dest.join("messages.json"))?,
+            "[\"保留目录\"]".as_bytes()
+        );
         Ok(())
     }
 }

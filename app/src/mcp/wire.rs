@@ -125,10 +125,14 @@ pub async fn exchange(token: &str, request: Value) -> Result<Value> {
 }
 
 pub fn listen(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-    ServerOptions::new()
-        .reject_remote_clients(true)
-        .first_pipe_instance(first)
-        .create(name)
+    let mut security = vtt_platform::CurrentUserPipeSecurity::new()?;
+    // SAFETY: `security` remains alive for the duration of the synchronous pipe creation call.
+    unsafe {
+        ServerOptions::new()
+            .reject_remote_clients(true)
+            .first_pipe_instance(first)
+            .create_with_security_attributes_raw(name, security.as_raw_mut())
+    }
 }
 
 pub async fn serve(

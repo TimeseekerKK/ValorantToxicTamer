@@ -1,12 +1,35 @@
 //! Windows resources used by the tray and diagnostics.
 pub mod hotkey;
 pub mod input;
+mod security;
 pub mod startup;
+pub use security::CurrentUserPipeSecurity;
 use windows::Win32::{
-    Foundation::{FILETIME, HWND},
+    Foundation::{CloseHandle, FILETIME, HANDLE, HWND},
     System::{ProcessStatus::*, SystemInformation::GetSystemTimePreciseAsFileTime, Threading::*},
     UI::{Shell::*, WindowsAndMessaging::HICON},
 };
+
+/// Named mutex matched by Inno Setup's `AppMutex` directive to detect running instances.
+pub struct AppMutex(HANDLE);
+
+impl AppMutex {
+    pub fn acquire() -> Option<Self> {
+        use windows::core::w;
+        // SAFETY: valid constant UTF-16 name; handle is released in Drop.
+        unsafe { CreateMutexW(None, false, w!("Local\\ValorantToxicTamer")) }
+            .ok()
+            .map(Self)
+    }
+}
+
+impl Drop for AppMutex {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
 
 pub struct Tray {
     data: NOTIFYICONDATAW,
@@ -120,4 +143,14 @@ pub fn private_working_set() -> Option<usize> {
         GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut info).cast(), info.cb).ok()?;
     }
     (info.PrivateWorkingSetSize > 0).then_some(info.PrivateWorkingSetSize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_mutex_can_be_acquired_and_released() {
+        assert!(AppMutex::acquire().is_some());
+    }
 }
