@@ -36,7 +36,69 @@
   let deleteItems = $state<PreviewItem[]>([]);
   let deleteRevision = $state<number | null>(null);
   let toastError = $state('');
+  let connectError = $state('');
   let querySeq = 0;
+  let snapSeq = 0;
+
+  let anyModalOpen = $derived(
+    msgDrawerOpen ||
+      catDrawerOpen ||
+      settingsDrawerOpen ||
+      wheelDrawerOpen ||
+      mcpDrawerOpen ||
+      importDrawerOpen ||
+      updateDrawerOpen ||
+      clearModalOpen ||
+      deleteItems.length > 0,
+  );
+
+  function closeTopOverlay(): boolean {
+    if (deleteItems.length > 0) {
+      deleteItems = [];
+      deleteRevision = null;
+      return true;
+    }
+    if (clearModalOpen) {
+      clearModalOpen = false;
+      return true;
+    }
+    if (msgDrawerOpen) {
+      msgDrawerOpen = false;
+      return true;
+    }
+    if (updateDrawerOpen) {
+      updateDrawerOpen = false;
+      return true;
+    }
+    if (importDrawerOpen) {
+      importDrawerOpen = false;
+      return true;
+    }
+    if (mcpDrawerOpen) {
+      mcpDrawerOpen = false;
+      return true;
+    }
+    if (wheelDrawerOpen) {
+      wheelDrawerOpen = false;
+      return true;
+    }
+    if (settingsDrawerOpen) {
+      settingsDrawerOpen = false;
+      return true;
+    }
+    if (catDrawerOpen) {
+      catDrawerOpen = false;
+      return true;
+    }
+    return false;
+  }
+
+  function onWindowKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && closeTopOverlay()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
 
   function formatError(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
@@ -74,9 +136,12 @@
   }
 
   async function loadSnapshot() {
+    const seq = ++snapSeq;
     try {
       const prevRevision = snap?.revision;
       const next = await rpc<Snapshot>('get_snapshot');
+      if (seq !== snapSeq) return;
+      connectError = '';
       snap = next;
       filter = next.filter;
       query = next.query;
@@ -84,7 +149,10 @@
         invalidateStaleRowUi();
       }
     } catch (err) {
-      toastError = formatError(err);
+      if (seq !== snapSeq) return;
+      const message = formatError(err);
+      if (!snap) connectError = message;
+      toastError = message;
     }
   }
 
@@ -132,38 +200,36 @@
     }
   }
 
-  async function handleFilterChange(nextFilter: string) {
+  async function applyViewScope(nextFilter: string, nextQuery: string) {
     const seq = ++querySeq;
     filter = nextFilter;
+    query = nextQuery;
     try {
-      await rpc('query_page', { filter: nextFilter, query, offset: 0, limit: 1 });
-      const next = await rpc<Snapshot>('get_snapshot');
+      const next = await rpc<Snapshot>('set_view_scope', {
+        filter: nextFilter,
+        query: nextQuery,
+      });
       if (seq !== querySeq) return;
       snap = next;
       filter = next.filter;
       query = next.query;
     } catch (err) {
       if (seq === querySeq) {
+        if (snap) {
+          filter = snap.filter;
+          query = snap.query;
+        }
         toastError = formatError(err);
       }
     }
   }
 
-  async function handleQueryChange(nextQuery: string) {
-    const seq = ++querySeq;
-    query = nextQuery;
-    try {
-      await rpc('query_page', { filter, query: nextQuery, offset: 0, limit: 1 });
-      const next = await rpc<Snapshot>('get_snapshot');
-      if (seq !== querySeq) return;
-      snap = next;
-      filter = next.filter;
-      query = next.query;
-    } catch (err) {
-      if (seq === querySeq) {
-        toastError = formatError(err);
-      }
-    }
+  function handleFilterChange(nextFilter: string) {
+    void applyViewScope(nextFilter, query);
+  }
+
+  function handleQueryChange(nextQuery: string) {
+    void applyViewScope(filter, nextQuery);
   }
 
   async function openNative(target: string) {
@@ -175,6 +241,8 @@
     }
   }
 </script>
+
+<svelte:window onkeydown={onWindowKeyDown} />
 
 <div class="flex h-full w-full flex-col overflow-hidden border border-hairline-strong bg-canvas text-ink">
   <TitleBar
@@ -188,7 +256,10 @@
   />
 
   {#if toastError}
-    <div class="flex items-center justify-between border-b border-valorant/35 bg-valorant/10 px-4 py-1.5 text-xs font-medium text-valorant">
+    <div
+      role="alert"
+      class="flex items-center justify-between border-b border-valorant/35 bg-valorant/10 px-4 py-1.5 text-xs font-medium text-valorant"
+    >
       <span>{toastError}</span>
       <button type="button" onclick={() => (toastError = '')} class="underline">关闭</button>
     </div>
@@ -218,6 +289,7 @@
 
       <MessageList
         local={snap.local}
+        modalOpen={anyModalOpen}
         {filter}
         {query}
         revision={snap.revision}
@@ -227,14 +299,26 @@
         fontSize={snap.font_size}
         categories={snap.categories}
         {focusSearchTick}
-        onFilterChange={(f) => void handleFilterChange(f)}
-        onQueryChange={(q) => void handleQueryChange(q)}
+        onFilterChange={(f) => handleFilterChange(f)}
+        onQueryChange={(q) => handleQueryChange(q)}
         onAddMessage={() => {
+          catDrawerOpen = false;
+          settingsDrawerOpen = false;
+          wheelDrawerOpen = false;
+          mcpDrawerOpen = false;
+          importDrawerOpen = false;
+          updateDrawerOpen = false;
           editingItem = null;
           editingRevision = null;
           msgDrawerOpen = true;
         }}
         onEditMessage={(item) => {
+          catDrawerOpen = false;
+          settingsDrawerOpen = false;
+          wheelDrawerOpen = false;
+          mcpDrawerOpen = false;
+          importDrawerOpen = false;
+          updateDrawerOpen = false;
           editingItem = item;
           editingRevision = snap?.revision ?? null;
           msgDrawerOpen = true;
@@ -291,6 +375,7 @@
       onDelete={(row) => {
         const item = editingItem;
         const rev = editingRevision ?? snap?.revision ?? null;
+        msgDrawerOpen = false;
         editingItem = null;
         editingRevision = null;
         if (item && item.row === row) {
@@ -355,9 +440,9 @@
       onConfirm={async () => {
         const rows = deleteItems.map((i) => i.row);
         const revision = deleteRevision ?? snap?.revision;
+        await callAndSync('delete_messages', { rows, revision });
         deleteItems = [];
         deleteRevision = null;
-        await callAndSync('delete_messages', { rows, revision });
       }}
     />
 
@@ -380,8 +465,21 @@
       }}
     />
   {:else}
-    <div class="flex flex-1 items-center justify-center text-xs text-muted">
-      正在连接本地消息库…
+    <div class="flex flex-1 flex-col items-center justify-center gap-3 text-xs text-muted">
+      {#if connectError}
+        <div class="rounded-[4px] border border-valorant/40 bg-valorant/10 px-3 py-2 text-xs font-medium text-valorant">
+          {connectError}
+        </div>
+        <button
+          type="button"
+          onclick={() => void loadSnapshot()}
+          class="rounded-[4px] border border-hairline-strong bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover"
+        >
+          重新连接
+        </button>
+      {:else}
+        <span>正在连接本地消息库…</span>
+      {/if}
     </div>
   {/if}
 </div>

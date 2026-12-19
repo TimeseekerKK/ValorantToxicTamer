@@ -145,6 +145,8 @@
   >
     <div
       transition:fly={{ x: 32, duration: 180 }}
+      role="dialog"
+      aria-modal="true"
       class="flex h-full w-[480px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">

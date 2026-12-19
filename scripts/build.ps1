@@ -28,18 +28,31 @@ try {
         if (!(Get-Command pnpm -ErrorAction SilentlyContinue)) {
             throw 'pnpm is required to build webui/. Install Node.js and pnpm before running build.ps1.'
         }
-        if (!(Test-Path -LiteralPath 'webui/node_modules')) {
+        $modulesMarker = 'webui/node_modules/.modules.yaml'
+        $needInstall = !(Test-Path -LiteralPath 'webui/node_modules') -or
+            !(Test-Path -LiteralPath $modulesMarker) -or
+            ((Get-Item -LiteralPath 'webui/pnpm-lock.yaml').LastWriteTimeUtc -gt (Get-Item -LiteralPath $modulesMarker).LastWriteTimeUtc)
+        if ($needInstall) {
             & pnpm --dir webui install --frozen-lockfile
             if ($LASTEXITCODE -ne 0) { throw "pnpm install failed ($LASTEXITCODE)" }
         }
         if ($Check) {
             & pnpm --dir webui run check
             if ($LASTEXITCODE -ne 0) { throw "pnpm check failed ($LASTEXITCODE)" }
+            & pnpm --dir webui test
+            if ($LASTEXITCODE -ne 0) { throw "pnpm test failed ($LASTEXITCODE)" }
         }
         & pnpm --dir webui build
         if ($LASTEXITCODE -ne 0) { throw "pnpm build failed ($LASTEXITCODE)" }
     }
     if ($Check) {
+        $python = if (Test-Path -LiteralPath '.venv\Scripts\python.exe') {
+            '.\.venv\Scripts\python.exe'
+        } else {
+            'python'
+        }
+        & $python -B -X utf8 -m unittest -v scripts.test_publish_update_manifest
+        if ($LASTEXITCODE -ne 0) { throw 'Update manifest script tests failed.' }
         Invoke-VttCargo fmt --all '--' --check
         Invoke-VttCargo clippy --workspace --locked --all-targets '--' -D warnings
         Invoke-VttCargo test --workspace --locked

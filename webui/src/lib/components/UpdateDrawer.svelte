@@ -12,6 +12,7 @@
   let { open, onClose }: Props = $props();
 
   let updateState = $state<UpdateState | null>(null);
+  let loading = $state(false);
   let error = $state('');
   let confirmInstall = $state(false);
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -48,13 +49,17 @@
   }
 
   async function fetchState() {
+    if (!updateState) loading = true;
     try {
       const next = await rpc<UpdateState>('update_state');
+      if (!open) return;
       updateState = next;
       syncPolling(next);
     } catch (err) {
       stopPolling();
       error = err instanceof Error ? err.message : String(err);
+    } finally {
+      loading = false;
     }
   }
 
@@ -139,6 +144,8 @@
   >
     <div
       transition:fly={{ x: 32, duration: 180 }}
+      role="dialog"
+      aria-modal="true"
       class="flex h-full w-[480px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
@@ -158,7 +165,22 @@
 
       <div class="editorial-scroll flex flex-1 flex-col gap-3.5 overflow-y-auto p-5">
         {#if !updateState}
-          <div class="py-12 text-center text-xs text-muted">正在加载更新状态…</div>
+          {#if loading || !error}
+            <div class="py-12 text-center text-xs text-muted">正在加载更新状态…</div>
+          {:else}
+            <div class="flex flex-col items-center gap-3 py-12 text-center">
+              <div class="rounded-[4px] border border-valorant/40 bg-valorant/10 px-3 py-2 text-xs font-medium text-valorant">
+                {error}
+              </div>
+              <button
+                type="button"
+                onclick={() => void fetchState()}
+                class="rounded-[4px] border border-hairline-strong bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover"
+              >
+                重新加载
+              </button>
+            </div>
+          {/if}
         {:else}
           <!-- Current Version & Channel Card -->
           <div class="card-elevated rounded-[6px] p-4 space-y-3">

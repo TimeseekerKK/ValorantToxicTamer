@@ -8,10 +8,7 @@ import type {
   WheelPresetsState,
 } from './types';
 
-interface PendingCall {
-  resolve: (value: unknown) => void;
-  reject: (reason?: unknown) => void;
-}
+import { createRpcClient, type RpcMessage } from './bridge_core';
 
 declare global {
   interface Window {
@@ -19,38 +16,30 @@ declare global {
       postMessage: (msg: string) => void;
     };
     __vttBridge?: {
-      onMessage: (msg: { id?: number; ok?: boolean; result?: unknown; error?: string }) => void;
+      onMessage: (msg: RpcMessage) => void;
       onEvent: (ev: DaemonEvent) => void;
     };
   }
 }
 
-let nextId = 1;
-const pending = new Map<number, PendingCall>();
-const listeners = new Set<(ev: DaemonEvent) => void>();
+const client = createRpcClient<DaemonEvent>((raw) => {
+  if (!window.ipc) {
+    throw new Error('桌面宿主连接不可用');
+  }
+  window.ipc.postMessage(raw);
+});
 
 window.__vttBridge = {
   onMessage(msg) {
-    if (typeof msg.id !== 'number') return;
-    const entry = pending.get(msg.id);
-    if (!entry) return;
-    pending.delete(msg.id);
-    if (msg.ok) {
-      entry.resolve(msg.result);
-    } else {
-      entry.reject(new Error(msg.error || '操作失败'));
-    }
+    client.handleMessage(msg);
   },
   onEvent(ev) {
-    for (const cb of listeners) {
-      cb(ev);
-    }
+    client.emitEvent(ev);
   },
 };
 
 export function onDaemonEvent(cb: (ev: DaemonEvent) => void): () => void {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
+  return client.onEvent(cb);
 }
 
 export function windowCmd(cmd: 'ready' | 'drag' | 'minimize' | 'toggle_maximize' | 'close') {
@@ -59,16 +48,12 @@ export function windowCmd(cmd: 'ready' | 'drag' | 'minimize' | 'toggle_maximize'
 
 export function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   if (!window.ipc) {
+    if (!import.meta.env.DEV) {
+      return Promise.reject(new Error('桌面宿主连接不可用'));
+    }
     return mockRpc<T>(method, params);
   }
-  const id = nextId++;
-  return new Promise<T>((resolve, reject) => {
-    pending.set(id, {
-      resolve: resolve as (v: unknown) => void,
-      reject,
-    });
-    window.ipc!.postMessage(JSON.stringify({ id, method, params }));
-  });
+  return client.rpc<T>(method, params);
 }
 
 // Browser-only fallback for `vite dev` design preview outside WebView2.
@@ -164,6 +149,11 @@ function buildMockSnapshot(): Snapshot {
 
 async function mockRpc<T>(method: string, params: Record<string, unknown>): Promise<T> {
   if (method === 'get_snapshot') {
+    return buildMockSnapshot() as T;
+  }
+  if (method === 'set_view_scope') {
+    if (typeof params.filter === 'string') mockFilter = params.filter;
+    if (typeof params.query === 'string') mockQuery = params.query;
     return buildMockSnapshot() as T;
   }
   if (method === 'query_page') {
