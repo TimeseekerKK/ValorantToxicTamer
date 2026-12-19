@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use vtt_core::{Library, Message, Session, UNCATEGORIZED, sender::*};
+use vtt_core::{Category, Library, Message, Session, UNCATEGORIZED, sender::*};
 
 #[derive(Default)]
 struct Fake {
@@ -166,4 +166,50 @@ fn worker_failure_and_stop_preserve_position() {
     sender.stop();
     assert!(!sender.busy());
     assert_eq!(s.preview(1), [0]);
+}
+
+#[test]
+fn changing_selection_during_send_does_not_skip_new_category_first_row() {
+    let mut s = Session::new(Library {
+        categories: vec![
+            Category {
+                id: UNCATEGORIZED.into(),
+                name: "未分类".into(),
+            },
+            Category {
+                id: "a".into(),
+                name: "A".into(),
+            },
+            Category {
+                id: "b".into(),
+                name: "B".into(),
+            },
+        ],
+        messages: vec![
+            Message {
+                text: "a1".into(),
+                category: "a".into(),
+            },
+            Message {
+                text: "b1".into(),
+                category: "b".into(),
+            },
+            Message {
+                text: "b2".into(),
+                category: "b".into(),
+            },
+        ],
+        selected_categories: vec![],
+        ..Library::default()
+    })
+    .unwrap();
+    s.select(&["a".into()]).unwrap();
+    let mut sender = Sender::default();
+    sender
+        .start(&s, Channel::Team, Duration::ZERO, || Ok(Fake::default()))
+        .unwrap();
+    s.select(&["b".into()]).unwrap();
+    assert_eq!(s.preview(1), [1]);
+    complete(&mut sender, &mut s).unwrap();
+    assert_eq!(s.preview(1), [1]);
 }

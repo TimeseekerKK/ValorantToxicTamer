@@ -315,6 +315,8 @@ pub(super) fn input(owner: HWND, l: LPARAM) {
         (click || prev != draft.hover).then_some(app.overlay.as_ref()?.window)
     });
     if let Some(window) = repaint.flatten() {
-        refresh(window)
+        unsafe {
+            let _ = InvalidateRect(Some(window), None, false);
+        }
     }
 }

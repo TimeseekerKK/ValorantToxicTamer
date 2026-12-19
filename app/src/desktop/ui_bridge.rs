@@ -6,7 +6,7 @@ use std::{
     process::{Child, Command},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -20,11 +20,7 @@ use tokio::{
     time::timeout,
 };
 use vtt_core::{ALL, Category, Change, Message, UNCATEGORIZED, WheelSettings, validate_message};
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
-    UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-};
-use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 
 pub(super) const UI_REQUEST: u32 = 0x8012;
 pub(super) const UI_CLOSED: u32 = 0x8013;
@@ -37,11 +33,23 @@ pub(super) struct UiCall {
     pub reply: oneshot::Sender<Value>,
 }
 
+static NEXT_UI_ID: AtomicUsize = AtomicUsize::new(1);
+
+fn next_ui_id() -> usize {
+    loop {
+        let id = NEXT_UI_ID.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
+
 pub(super) struct UiHost {
+    id: usize,
     child: Child,
     inbox: mpsc::Receiver<UiCall>,
     events: tokio_mpsc::UnboundedSender<String>,
-    shutdown: Option<oneshot::Sender<()>>,
+    stop: StopSignal,
     worker: Option<thread::JoinHandle<()>>,
     connected: Arc<AtomicBool>,
 }
@@ -81,13 +89,40 @@ async fn verify_hello<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, token: &s
     msg.get("hello").and_then(Value::as_str) == Some(token)
 }
 
+#[derive(Clone)]
+struct StopSignal {
+    flag: Arc<AtomicBool>,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl StopSignal {
+    fn new() -> Self {
+        Self {
+            flag: Arc::new(AtomicBool::new(false)),
+            notify: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+    fn trigger(&self) {
+        self.flag.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+    fn is_stopped(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+    async fn wait(&self) {
+        if !self.is_stopped() {
+            self.notify.notified().await;
+        }
+    }
+}
+
 async fn serve_pipe<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     pipe: S,
     token: &str,
     connected: Arc<AtomicBool>,
     inbox_tx: mpsc::SyncSender<UiCall>,
     mut event_rx: tokio_mpsc::UnboundedReceiver<String>,
-    mut stop_rx: oneshot::Receiver<()>,
+    stop: StopSignal,
     owner: usize,
 ) {
     let (read_half, mut write_half) = tokio::io::split(pipe);
@@ -165,11 +200,26 @@ async fn serve_pipe<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         }
     });
 
-    while !reader_task.is_finished() && stop_rx.try_recv().is_err() {
-        tokio::time::sleep(Duration::from_millis(25)).await;
+    let (done_tx, mut done_rx) = tokio_mpsc::channel::<bool>(2);
+    let stop_tx_done = done_tx.clone();
+    let stop_task = tokio::spawn(async move {
+        stop.wait().await;
+        let _ = stop_tx_done.send(false).await;
+    });
+    let reader_abort = reader_task.abort_handle();
+    let reader_waiter = tokio::spawn(async move {
+        let _ = (&mut reader_task).await;
+        let _ = done_tx.send(true).await;
+    });
+    let reader_ended = done_rx.recv().await.unwrap_or(true);
+    if !reader_ended {
+        let _ = timeout(Duration::from_millis(120), done_rx.recv()).await;
     }
-    reader_task.abort();
-    let _ = (&mut reader_task).await;
+    stop_task.abort();
+    reader_abort.abort();
+    reader_waiter.abort();
+    let _ = stop_task.await;
+    let _ = reader_waiter.await;
     event_task.abort();
     drop(out_tx);
     let _ = writer_task.await;
@@ -177,6 +227,7 @@ async fn serve_pipe<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 
 impl UiHost {
     pub fn open(hwnd: HWND, panel: Option<&str>) -> Result<Self> {
+        let id = next_ui_id();
         let token = random_hex(32)?;
         let suffix = random_hex(8)?;
         let pipe_name = format!(r"\\.\pipe\VTT-UI-{suffix}");
@@ -185,10 +236,14 @@ impl UiHost {
             .build()?;
         let server = {
             let _guard = rt.enter();
-            ServerOptions::new()
-                .reject_remote_clients(true)
-                .first_pipe_instance(true)
-                .create(&pipe_name)?
+            let mut security = vtt_platform::CurrentUserPipeSecurity::new()?;
+            // SAFETY: `security` remains alive for the synchronous pipe creation call.
+            unsafe {
+                ServerOptions::new()
+                    .reject_remote_clients(true)
+                    .first_pipe_instance(true)
+                    .create_with_security_attributes_raw(&pipe_name, security.as_raw_mut())?
+            }
         };
         let exe = std::env::current_exe()?;
         let mut cmd = Command::new(exe);
@@ -207,7 +262,8 @@ impl UiHost {
         let child = cmd.spawn()?;
         let (inbox_tx, inbox) = mpsc::sync_channel(64);
         let (event_tx, event_rx) = tokio_mpsc::unbounded_channel();
-        let (stop_tx, stop_rx) = oneshot::channel();
+        let stop = StopSignal::new();
+        let stop_worker = stop.clone();
         let connected = Arc::new(AtomicBool::new(false));
         let connected_worker = Arc::clone(&connected);
         let owner = hwnd.0 as usize;
@@ -216,9 +272,26 @@ impl UiHost {
             .name("vtt-ui-bridge".into())
             .spawn(move || {
                 rt.block_on(async move {
-                    if timeout(Duration::from_secs(8), server.connect())
-                        .await
-                        .is_ok_and(|res| res.is_ok())
+                    let (conn_tx, mut conn_rx) = tokio_mpsc::channel(2);
+                    let stop_conn_tx = conn_tx.clone();
+                    let stop_watch_sig = stop_worker.clone();
+                    let stop_watch = tokio::spawn(async move {
+                        stop_watch_sig.wait().await;
+                        let _ = stop_conn_tx.send(None).await;
+                    });
+                    let connect_task = tokio::spawn(async move {
+                        let connected_ok = timeout(Duration::from_secs(8), server.connect())
+                            .await
+                            .is_ok_and(|res| res.is_ok());
+                        let _ = conn_tx.send(connected_ok.then_some(server)).await;
+                    });
+                    let server = conn_rx.recv().await.flatten();
+                    stop_watch.abort();
+                    connect_task.abort();
+                    let _ = stop_watch.await;
+                    let _ = connect_task.await;
+                    if let Some(server) = server
+                        && !stop_worker.is_stopped()
                     {
                         serve_pipe(
                             server,
@@ -226,26 +299,31 @@ impl UiHost {
                             connected_worker,
                             inbox_tx,
                             event_rx,
-                            stop_rx,
+                            stop_worker,
                             owner,
                         )
                         .await;
                     }
                     unsafe {
                         let _ =
-                            PostMessageW(Some(HWND(owner as _)), UI_CLOSED, WPARAM(0), LPARAM(0));
+                            PostMessageW(Some(HWND(owner as _)), UI_CLOSED, WPARAM(id), LPARAM(0));
                     }
                 });
             })?;
 
         Ok(Self {
+            id,
             child,
             inbox,
             events: event_tx,
-            shutdown: Some(stop_tx),
+            stop,
             worker: Some(worker),
             connected,
         })
+    }
+
+    pub fn id(&self) -> usize {
+        self.id
     }
 
     pub fn is_alive(&mut self) -> bool {
@@ -275,9 +353,7 @@ impl UiHost {
         let _ = self
             .events
             .send(format!("{}\n", json!({"event": "shutdown"})));
-        if let Some(stop) = self.shutdown.take() {
-            let _ = stop.send(());
-        }
+        self.stop.trigger();
         let deadline = Instant::now() + Duration::from_millis(500);
         while Instant::now() < deadline {
             if !self.is_alive() {
@@ -646,16 +722,9 @@ pub(super) fn query_page_data(
     offset: usize,
     limit: usize,
 ) -> Value {
-    if let Some(f) = filter
-        && view.filter != f
-    {
-        view.set_filter(f.to_owned());
-    }
-    if let Some(q) = query
-        && view.query != q
-    {
-        view.search(q.to_owned());
-    }
+    let next_filter = filter.unwrap_or(&view.filter).to_owned();
+    let next_query = query.unwrap_or(&view.query).to_owned();
+    view.set_filter_and_query(next_filter, next_query);
     let total = view.rows.len();
     let start = offset.min(total);
     let end = start.saturating_add(limit.clamp(1, 200)).min(total);
@@ -754,32 +823,30 @@ fn validate_wheel_presets(ids: &[String]) -> Result<Vec<String>> {
     Ok(cleaned)
 }
 
-fn open_local_folder(hwnd: HWND, app: &Desktop, logs: bool) -> Result<()> {
-    if logs && app.journal.failed {
-        return Err("最近一次写入诊断日志失败。请检查 logs 目录和磁盘空间。".into());
-    }
-    let dir = if logs {
-        app.journal.folder()?
-    } else {
-        app.local.as_ref().ok_or("未打开本地消息库")?.dir.clone()
-    };
-    if !dir.is_dir() {
-        return Err("本地数据目录不存在。".into());
-    }
-    let result = unsafe {
-        ShellExecuteW(
-            Some(hwnd),
-            w!("open"),
-            &HSTRING::from(dir.as_os_str()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as isize <= 32 {
-        return Err("无法打开文件夹。".into());
-    }
-    Ok(())
+fn blocks_when_modal(method: &str) -> bool {
+    matches!(
+        method,
+        "add_message"
+            | "update_message"
+            | "delete_messages"
+            | "move_messages"
+            | "swap_message"
+            | "create_category"
+            | "rename_category"
+            | "delete_category"
+            | "wheel_choose"
+            | "use_all"
+            | "toggle_pause"
+            | "simulate_next"
+            | "save_settings"
+            | "save_wheel_presets"
+            | "mcp_toggle"
+            | "mcp_rotate"
+            | "clear_messages"
+            | "import_txt_commit"
+            | "update_install"
+            | "open_native"
+    )
 }
 
 fn native_target_id(target: &str) -> Option<usize> {
@@ -831,8 +898,25 @@ fn verify_revision(current: u64, params: &Value) -> Result<()> {
 fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> Value {
     let ok = |result: Value| json!({"ok": true, "result": result});
     let err = |msg: &str| json!({"ok": false, "error": msg});
+    if app.modal && blocks_when_modal(method) {
+        return err("请先完成当前桌面确认窗口。");
+    }
     match method {
         "get_snapshot" => ok(build_snapshot(app)),
+        "set_view_scope" => {
+            let next_filter = params
+                .get("filter")
+                .and_then(Value::as_str)
+                .unwrap_or(&app.view.filter)
+                .to_owned();
+            let next_query = params
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or(&app.view.query)
+                .to_owned();
+            app.view.set_filter_and_query(next_filter, next_query);
+            ok(build_snapshot(app))
+        }
         "query_page" => {
             let filter = params.get("filter").and_then(Value::as_str);
             let query = params.get("query").and_then(Value::as_str);
@@ -976,13 +1060,10 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return err("缺少类别名称");
             };
-            let id = format!(
-                "cat_{:x}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0)
-            );
+            let id = match new_category_id() {
+                Ok(id) => id,
+                Err(e) => return err(&e.to_string()),
+            };
             match app.change(Change::Create(Category {
                 id,
                 name: name.trim().to_owned(),
@@ -1127,13 +1208,6 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             }
             match app.configure(hwnd, cfg, hotkeys_enabled) {
                 Ok(()) => ok(build_snapshot(app)),
-                Err(e) => err(&e.to_string()),
-            }
-        }
-        "open_folder" => {
-            let logs = params.get("target").and_then(Value::as_str) == Some("logs");
-            match open_local_folder(hwnd, app, logs) {
-                Ok(()) => ok(json!({"opened": true})),
                 Err(e) => err(&e.to_string()),
             }
         }
@@ -1320,16 +1394,16 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
                 app.webui_import = Some(imp);
                 return err("目标类别不存在");
             };
-            let Some(ready) = imp.ready.take() else {
+            let Some(ready) = imp.ready.as_ref() else {
                 app.webui_import = Some(imp);
                 return err("TXT 文件尚未读取完成");
             };
-            let rows = ready.into_messages(skip);
-            let count = rows.len();
+            let count = ready.count(skip);
             if count == 0 {
                 app.webui_import = Some(imp);
                 return err("没有可追加的消息");
             }
+            let rows = imp.ready.take().expect("ready checked").into_messages(skip);
             match app.change(Change::Append(cat_id.to_owned(), rows)) {
                 Ok(()) => {
                     app.view.status = format!("已向「{cat_name}」追加 {count} 条消息。");
@@ -1497,6 +1571,15 @@ pub(super) fn dispatch(hwnd: HWND) {
         }
     });
     for call in pending {
+        if call.method == "open_folder" {
+            let logs = call.params.get("target").and_then(Value::as_str) == Some("logs");
+            let response = match dialogs::open_folder(hwnd, logs) {
+                Ok(()) => json!({"ok": true, "result": {"opened": true}}),
+                Err(e) => json!({"ok": false, "error": e.to_string()}),
+            };
+            let _ = call.reply.send(response);
+            continue;
+        }
         if call.method == "import_txt_pick" {
             let guard = access(|app| {
                 if !app.view.local {
@@ -1661,5 +1744,17 @@ mod tests {
         assert!(verify_revision(5, &json!({"revision": 5})).is_ok());
         assert!(verify_revision(5, &json!({"revision": 4})).is_err());
         assert!(verify_revision(5, &json!({"revision": "5"})).is_err());
+    }
+
+    #[test]
+    fn modal_guard_blocks_mutations_and_allows_reads() {
+        assert!(blocks_when_modal("save_settings"));
+        assert!(blocks_when_modal("update_install"));
+        assert!(blocks_when_modal("delete_messages"));
+        assert!(blocks_when_modal("open_native"));
+        assert!(!blocks_when_modal("get_snapshot"));
+        assert!(!blocks_when_modal("query_page"));
+        assert!(!blocks_when_modal("set_view_scope"));
+        assert!(!blocks_when_modal("get_settings"));
     }
 }

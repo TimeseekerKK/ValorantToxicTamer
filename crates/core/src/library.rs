@@ -44,6 +44,10 @@ impl Default for Library {
     }
 }
 
+pub fn fold_text(text: &str) -> String {
+    default_case_fold_str(text)
+}
+
 pub fn validate_message(text: &str) -> Result<(), &'static str> {
     if text.trim().is_empty()
         || text.chars().any(|c| {

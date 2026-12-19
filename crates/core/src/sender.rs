@@ -90,6 +90,9 @@ struct Pending {
     cancel: mpsc::Sender<()>,
     worker: JoinHandle<(Instant, Outcome)>,
     cooldown: Duration,
+    revision: u64,
+    selected: Vec<String>,
+    expected_row: usize,
 }
 
 #[derive(Default)]
@@ -154,6 +157,9 @@ impl Sender {
             worker,
             cancel,
             cooldown,
+            revision: session.revision(),
+            selected: session.selected().to_vec(),
+            expected_row: row,
         });
         Ok(())
     }
@@ -168,7 +174,11 @@ impl Sender {
             .join()
             .unwrap_or_else(|_| (Instant::now(), Err("输入线程异常".into())));
         self.ready = end.checked_add(task.cooldown);
-        if result.is_ok() {
+        if result.is_ok()
+            && session.revision() == task.revision
+            && session.selected() == task.selected.as_slice()
+            && session.preview(1).first().copied() == Some(task.expected_row)
+        {
             session.advance();
         }
         Some(result)
