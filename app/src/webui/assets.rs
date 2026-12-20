@@ -22,6 +22,8 @@ fn mime_for(path: &str) -> &'static str {
     }
 }
 
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
 pub fn serve(raw_path: &str) -> Response<Cow<'static, [u8]>> {
     let trimmed = raw_path.trim_start_matches('/');
     let path = if trimmed.is_empty() {
@@ -38,6 +40,8 @@ pub fn serve(raw_path: &str) -> Response<Cow<'static, [u8]>> {
             .status(200)
             .header(CONTENT_TYPE, mime_for(resolved))
             .header("Cache-Control", "no-cache")
+            .header("Content-Security-Policy", CSP)
+            .header("X-Content-Type-Options", "nosniff")
             .body(asset.data)
             .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[]))),
         None => Response::builder()

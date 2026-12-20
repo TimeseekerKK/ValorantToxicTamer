@@ -61,6 +61,8 @@
   >
     <div
       transition:fly={{ x: 32, duration: 180 }}
+      role="dialog"
+      aria-modal="true"
       class="flex h-full w-[420px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
@@ -117,8 +119,8 @@
                 ? 'border-valorant bg-valorant/[0.08] font-semibold text-ink shadow-2xs'
                 : 'border-hairline bg-surface text-ink hover:border-hairline-strong'}"
             >
-              <span>{cat.name}</span>
-              <span class="tabular font-mono text-[11px] text-muted">{cat.count} 条{cat.builtin ? ' · 内置' : ''}</span>
+              <span class="min-w-0 truncate pr-2">{cat.name}</span>
+              <span class="tabular shrink-0 font-mono text-[11px] text-muted">{cat.count} 条{cat.builtin ? ' · 内置' : ''}</span>
             </button>
           {/each}
         </div>

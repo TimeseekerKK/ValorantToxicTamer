@@ -3,6 +3,7 @@
   import { X, FolderOpen, Copy, Check, FileText, Cpu, RefreshCw } from 'lucide-svelte';
   import type { SettingsState } from '../types';
   import { rpc } from '../bridge';
+  import { parseCooldown } from '../list_logic';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
   interface Props {
@@ -26,7 +27,7 @@
 
   let teamHotkey = $state('F8');
   let allHotkey = $state('F9');
-  let cooldown = $state('0.5');
+  let cooldown = $state<string | number | null>('0.5');
   let fontSize = $state(13);
   let startHidden = $state(false);
   let autostart = $state(false);
@@ -65,7 +66,7 @@
   async function submit(e: Event) {
     e.preventDefault();
     if (saving || loading) return;
-    const cd = Number(cooldown.trim());
+    const cd = parseCooldown(cooldown);
     if (!Number.isFinite(cd) || cd < 0.2 || cd > 2.0) {
       error = '冷却时间应为 0.2 至 2 之间的数字';
       return;
@@ -127,6 +128,8 @@
   >
     <div
       transition:fly={{ x: 32, duration: 180 }}
+      role="dialog"
+      aria-modal="true"
       class="flex h-full w-[460px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">

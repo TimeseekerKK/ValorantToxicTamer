@@ -10,6 +10,7 @@ pub(super) struct Local {
     pub config: Settings,
     pub wheel: WheelSettings,
     pub hotkeys: Hotkeys,
+    _app_mutex: Option<vtt_platform::AppMutex>,
 }
 
 impl Local {
@@ -41,6 +42,7 @@ impl Local {
             config,
             wheel,
             hotkeys: Hotkeys::default(),
+            _app_mutex: vtt_platform::AppMutex::acquire(),
         };
         let mut view = View::new(session, &[]);
         view.local = true;

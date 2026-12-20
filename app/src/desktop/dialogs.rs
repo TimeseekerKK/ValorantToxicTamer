@@ -1,9 +1,6 @@
 use super::*;
 use vtt_core::{Change, WheelSettings};
-use windows::{
-    Win32::{System::Com::CoCreateGuid, UI::Input::KeyboardAndMouse::EnableWindow},
-    core::HSTRING,
-};
+use windows::{Win32::UI::Input::KeyboardAndMouse::EnableWindow, core::HSTRING};
 
 #[derive(Copy, Clone)]
 pub(super) enum Editor {
@@ -306,7 +303,7 @@ fn apply(hwnd: HWND, owner: HWND, app: &mut Desktop, editor: Editor, action: usi
         Editor::Categories => {
             let change = match action {
                 1 => Change::Create(Category {
-                    id: format!("{:032x}", unsafe { CoCreateGuid()? }.to_u128()),
+                    id: new_category_id()?,
                     name: text(hwnd)?,
                 }),
                 4 => Change::Rename(category(chosen(hwnd, 11)?)?, text(hwnd)?),
@@ -513,7 +510,7 @@ pub(super) unsafe extern "system" fn mcp_proc(hwnd: HWND, msg: u32, w: WPARAM, l
     }
 }
 
-fn open_folder(hwnd: HWND, logs: bool) -> Result<()> {
+pub(super) fn open_folder(hwnd: HWND, logs: bool) -> Result<()> {
     use windows::Win32::UI::Shell::ShellExecuteW;
     let dir = access(|app| -> Result<_> {
         if logs {

@@ -26,7 +26,9 @@ PrivilegesRequiredOverridesAllowed=commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
+#ifndef TestBuild
 AppMutex=Local\ValorantToxicTamer
+#endif
 CloseApplications=yes
 RestartApplications=no
 OutputDir=..\dist
@@ -46,6 +48,10 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
 
+[Dirs]
+Name: "{app}\data"; Permissions: users-modify; Check: IsAdminInstallMode
+Name: "{app}\logs"; Permissions: users-modify; Check: IsAdminInstallMode
+
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; DestName: "ValorantToxicTamer.exe"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
@@ -56,7 +62,7 @@ Name: "{autoprograms}\{#AppTitle}"; Filename: "{app}\ValorantToxicTamer.exe"
 Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\ValorantToxicTamer.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\ValorantToxicTamer.exe"; Description: "启动 ValorantToxicTamer"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ValorantToxicTamer.exe"; Description: "启动 ValorantToxicTamer"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 var
@@ -176,6 +182,26 @@ begin
      (CompareText(RemoveBackslashUnlessRoot(MigrationSource), AddBackslash(WizardDirValue) + 'data') = 0));
 end;
 
+function IsEmptyDir(const Dir: String): Boolean;
+var
+  Find: TFindRec;
+begin
+  Result := True;
+  if not DirExists(Dir) then Exit;
+  if FindFirst(AddBackslash(Dir) + '*', Find) then begin
+    try
+      repeat
+        if (Find.Name <> '.') and (Find.Name <> '..') then begin
+          Result := False;
+          Break;
+        end;
+      until not FindNext(Find);
+    finally
+      FindClose(Find);
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ExitCode: Integer;
@@ -186,9 +212,9 @@ begin
     if not ShouldSkipPage(MigrationPage.ID) and not MigrationPage.Values[0] then
       SaveStringToFile(ExpandConstant('{app}\.vtt-migration-skipped'), '1', False);
     if MigrationPage.Values[0] and not ShouldSkipPage(MigrationPage.ID) and
-       not DirExists(ExpandConstant('{app}\data')) then begin
+       IsEmptyDir(ExpandConstant('{app}\data')) then begin
       if not Exec(ExpandConstant('{app}\ValorantToxicTamer.exe'),
-        '--import-data "' + MigrationSource + '"',
+        '--import-data "' + RemoveBackslashUnlessRoot(MigrationSource) + '"',
         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then begin
         MsgBox('数据迁移未完成，未覆盖已有数据。请检查源数据后重试。', mbError, MB_OK);
       end;

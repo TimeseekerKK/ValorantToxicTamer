@@ -29,6 +29,8 @@
   >
     <div
       transition:scale={{ start: 0.96, duration: 150 }}
+      role="dialog"
+      aria-modal="true"
       class="card-elevated w-[440px] rounded-[6px] bg-paper p-5 shadow-2xl"
     >
       <div class="flex items-start gap-3">

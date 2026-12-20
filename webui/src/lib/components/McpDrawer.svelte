@@ -151,6 +151,8 @@
   >
     <div
       transition:fly={{ x: 32, duration: 180 }}
+      role="dialog"
+      aria-modal="true"
       class="flex h-full w-[520px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
@@ -191,6 +193,19 @@
       <div class="editorial-scroll flex flex-1 flex-col gap-3.5 overflow-y-auto p-5">
         {#if loading && !mcp}
           <div class="py-12 text-center text-xs text-muted">正在加载 MCP 状态…</div>
+        {:else if !mcp}
+          <div class="flex flex-col items-center gap-3 py-12 text-center">
+            <div class="rounded-[4px] border border-valorant/40 bg-valorant/10 px-3 py-2 text-xs font-medium text-valorant">
+              {error || '无法加载 MCP 状态'}
+            </div>
+            <button
+              type="button"
+              onclick={() => void load()}
+              class="rounded-[4px] border border-hairline-strong bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover"
+            >
+              重新加载
+            </button>
+          </div>
         {:else if mcp}
           <!-- Permissions Grid -->
           <div class="card-elevated rounded-[6px] p-3.5">

@@ -174,7 +174,7 @@ impl Desktop {
         }
         self.sender.busy()
     }
-    fn complete(&mut self, hwnd: HWND) {
+    fn complete(&mut self, hwnd: HWND) -> bool {
         if let Some(result) = self.sender.poll(&mut self.view.session) {
             unsafe {
                 let _ = KillTimer(Some(hwnd), SENDING);
@@ -191,8 +191,9 @@ impl Desktop {
                 }
             };
             self.reset_wheel();
-            refresh(hwnd);
+            return true;
         }
+        false
     }
     fn stop(&mut self) {
         self.webui_import = None;
@@ -392,6 +393,11 @@ fn show_ui(hwnd: HWND, focus_search: bool) {
     show_ui_panel(hwnd, focus_search.then_some("search"));
 }
 
+pub(super) fn new_category_id() -> Result<String> {
+    use windows::Win32::System::Com::CoCreateGuid;
+    Ok(format!("{:032x}", unsafe { CoCreateGuid()? }.to_u128()))
+}
+
 fn show_ui_panel(hwnd: HWND, panel: Option<&str>) {
     let webui = access(|app| {
         if !app.use_webui {
@@ -411,6 +417,7 @@ fn show_ui_panel(hwnd: HWND, panel: Option<&str>) {
             }
             Err(err) => {
                 app.use_webui = false;
+                app.journal.event("ui", "WebView2 启动失败，已回退原生界面");
                 app.view.status = format!("WebView2 界面启动失败，已回退原生界面。{err}");
                 Err(())
             }
@@ -496,9 +503,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             ui_bridge::UI_NATIVE => ui_bridge::run_deferred_native(hwnd, w.0),
             ui_bridge::UI_CLOSED => {
                 let action = access(|app| {
+                    if app.ui.as_ref().is_none_or(|u| u.id() != w.0) {
+                        return 0;
+                    }
                     let connected = app.ui.take().is_some_and(|u| u.was_connected());
                     if !connected && app.use_webui {
                         app.use_webui = false;
+                        app.journal.event("ui", "WebView2 启动失败，已回退原生界面");
                         app.view.status = "WebView2 界面未能完成初始化，已回退到原生界面。".into();
                         return 1;
                     }
@@ -519,7 +530,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             WM_TIMER if w.0 == overlay::HOLD => overlay::begin(hwnd),
             WM_TIMER if w.0 == overlay::WATCH => overlay::watch(hwnd),
             WM_TIMER if w.0 == SENDING => {
-                access(|app| app.complete(hwnd));
+                if access(|app| app.complete(hwnd)).unwrap_or(false) {
+                    refresh(hwnd);
+                }
             }
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
                 if overlay::active() {

@@ -4,7 +4,7 @@ use std::{
     env,
     fs::File,
     io::Write,
-    os::windows::fs::OpenOptionsExt,
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -21,18 +21,40 @@ pub struct Package {
 }
 
 fn checked_file(path: &Path, release: &Release) -> Result<File> {
-    let file = File::options().read(true).share_mode(1).open(path)?;
+    const OPEN_REPARSE_POINT: u32 = 0x00200000;
+    const REPARSE_POINT: u32 = 0x400;
+    let file = File::options()
+        .read(true)
+        .share_mode(1)
+        .custom_flags(OPEN_REPARSE_POINT)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 {
+        return Err("安装包不能是链接或特殊文件。".into());
+    }
     release.verify(&file)?;
     Ok(file)
 }
 
+fn quote_dir_arg(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let trimmed = if raw.len() > 3 {
+        raw.trim_end_matches(['\\', '/'])
+    } else {
+        raw.as_ref()
+    };
+    let trailing_slashes = trimmed.bytes().rev().take_while(|&b| b == b'\\').count();
+    if trailing_slashes > 0 {
+        format!("{trimmed}{}", "\\".repeat(trailing_slashes))
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn installer_args(install_dir: &Path) -> String {
-    let dir = install_dir.display();
-    let data = install_dir.join("data");
-    format!(
-        "/DIR=\"{dir}\" /DATASOURCE=\"{}\" /NORESTART",
-        data.display()
-    )
+    let dir = quote_dir_arg(install_dir);
+    let data = quote_dir_arg(&install_dir.join("data"));
+    format!("/DIR=\"{dir}\" /DATASOURCE=\"{data}\" /NORESTART")
 }
 
 impl Package {
@@ -75,7 +97,7 @@ impl Package {
     }
 
     pub fn apply(self) -> Result<()> {
-        checked_file(&self.installer, &self.release)?;
+        let _guard = checked_file(&self.installer, &self.release)?;
         let install_dir = env::current_exe()?
             .parent()
             .ok_or("无法定位安装目录。")?
@@ -119,7 +141,10 @@ mod tests {
     #[test]
     fn reject_tampering_and_format_installer_args() -> Result<()> {
         let package = stage(b"MZok", "v3.0.0-beta.1")?;
-        checked_file(&package.installer, &package.release)?;
+        {
+            let _guard = checked_file(&package.installer, &package.release)?;
+            assert!(fs::write(&package.installer, b"MZxx").is_err());
+        }
         fs::write(&package.installer, b"MZxx")?;
         assert!(checked_file(&package.installer, &package.release).is_err());
 
@@ -128,6 +153,8 @@ mod tests {
             args,
             r#"/DIR="D:\Apps\ValorantToxicTamer" /DATASOURCE="D:\Apps\ValorantToxicTamer\data" /NORESTART"#
         );
+        let root_args = installer_args(Path::new(r"D:\"));
+        assert_eq!(root_args, r#"/DIR="D:\\" /DATASOURCE="D:\data" /NORESTART"#);
         Ok(())
     }
 }

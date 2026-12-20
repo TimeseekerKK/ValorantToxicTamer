@@ -40,6 +40,29 @@ enum UserEvent {
     Quit,
 }
 
+fn origin_prefix(url: &str) -> Option<String> {
+    let scheme_end = url.find("://")?;
+    let rest = &url[scheme_end + 3..];
+    let end = rest
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| scheme_end + 3 + i);
+    Some(url[..end].to_ascii_lowercase())
+}
+
+fn matches_origin(url: &str, origin: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.strip_prefix(origin).is_some_and(|tail| {
+        tail.is_empty() || tail.starts_with('/') || tail.starts_with('?') || tail.starts_with('#')
+    })
+}
+
+fn is_trusted_url(url: &str, dev_origin: Option<&str>) -> bool {
+    if matches_origin(url, "https://vtt.localhost") || matches_origin(url, "vtt://localhost") {
+        return true;
+    }
+    dev_origin.is_some_and(|origin| matches_origin(url, origin))
+}
+
 fn webview_data_dir() -> PathBuf {
     env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -198,9 +221,16 @@ pub fn run() -> Result<()> {
     apply_windows_chrome(window.hwnd());
 
     let mut web_context = WebContext::new(Some(webview_data_dir()));
-    let url = env::var("VTT_UI_DEV_URL").unwrap_or_else(|_| "vtt://localhost/".into());
-    let devtools = cfg!(debug_assertions) || env::var_os("VTT_UI_DEV_URL").is_some();
+    let dev_url = if cfg!(debug_assertions) {
+        env::var("VTT_UI_DEV_URL").ok().filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let url = dev_url.clone().unwrap_or_else(|| "vtt://localhost/".into());
+    let dev_origin = dev_url.as_deref().and_then(origin_prefix);
+    let devtools = cfg!(debug_assertions);
 
+    let nav_origin = dev_origin.clone();
     let ipc_proxy = proxy.clone();
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_theme(Theme::Light)
@@ -210,8 +240,12 @@ pub fn run() -> Result<()> {
         .with_custom_protocol("vtt".into(), |_id, req| assets::serve(req.uri().path()))
         .with_url(&url)
         .with_devtools(devtools)
+        .with_navigation_handler(move |target| is_trusted_url(&target, nav_origin.as_deref()))
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
-            let _ = ipc_proxy.send_event(UserEvent::Ipc(req.into_body()));
+            if is_trusted_url(&req.uri().to_string(), dev_origin.as_deref()) {
+                let _ = ipc_proxy.send_event(UserEvent::Ipc(req.into_body()));
+            }
         })
         .build(&window)?;
 
@@ -222,6 +256,7 @@ pub fn run() -> Result<()> {
     });
 
     let mut revealed = false;
+    let mut bridge_ready = false;
     let mut pending_focus_search = initial_focus_search;
 
     event_loop.run(move |event, _, control_flow| {
@@ -252,16 +287,23 @@ pub fn run() -> Result<()> {
                     window.set_minimized(false);
                 }
                 window.set_focus();
-                if search {
-                    let _ = webview.evaluate_script(
-                        "window.__vttBridge&&window.__vttBridge.onEvent({\"event\":\"focus_search\"});",
-                    );
-                }
-                if let Some(panel) = panel {
-                    let ev = json!({"event": "open_panel", "panel": panel});
-                    let _ = webview.evaluate_script(&format!(
-                        "window.__vttBridge&&window.__vttBridge.onEvent({ev});"
-                    ));
+                if bridge_ready {
+                    if search {
+                        let _ = webview.evaluate_script(
+                            "window.__vttBridge&&window.__vttBridge.onEvent({\"event\":\"focus_search\"});",
+                        );
+                    }
+                    if let Some(panel) = panel {
+                        let ev = json!({"event": "open_panel", "panel": panel});
+                        let _ = webview.evaluate_script(&format!(
+                            "window.__vttBridge&&window.__vttBridge.onEvent({ev});"
+                        ));
+                    }
+                } else {
+                    pending_focus_search |= search;
+                    if let Some(panel) = panel {
+                        pending_panel = Some(panel);
+                    }
                 }
             }
             Event::UserEvent(UserEvent::Eval(js)) => {
@@ -274,6 +316,7 @@ pub fn run() -> Result<()> {
                 if let Some(cmd) = val.get("window").and_then(Value::as_str) {
                     match cmd {
                         "ready" => {
+                            bridge_ready = true;
                             if !revealed {
                                 revealed = true;
                                 window.set_visible(true);
@@ -302,11 +345,38 @@ pub fn run() -> Result<()> {
                     }
                     return;
                 }
-                let mut line = raw;
-                line.push('\n');
-                let _ = pipe_tx.send(line);
+                if let Ok(mut line) = serde_json::to_string(&val) {
+                    line.push('\n');
+                    let _ = pipe_tx.send(line);
+                }
             }
             _ => (),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trusted_url_validation_blocks_spoofing_and_external_origins() {
+        assert!(is_trusted_url("https://vtt.localhost/", None));
+        assert!(is_trusted_url("https://vtt.localhost/assets/app.js", None));
+        assert!(is_trusted_url("vtt://localhost/", None));
+        assert!(is_trusted_url("VTT://LOCALHOST/?x=1", None));
+
+        assert!(!is_trusted_url("https://vtt.localhost.evil.com/", None));
+        assert!(!is_trusted_url("https://example.com/", None));
+        assert!(!is_trusted_url("file:///C:/test.html", None));
+        assert!(!is_trusted_url("javascript:alert(1)", None));
+
+        let dev = origin_prefix("http://127.0.0.1:5173/index.html");
+        assert_eq!(dev.as_deref(), Some("http://127.0.0.1:5173"));
+        assert!(is_trusted_url("http://127.0.0.1:5173/app", dev.as_deref()));
+        assert!(!is_trusted_url(
+            "http://127.0.0.1:5173.evil.com/",
+            dev.as_deref()
+        ));
+    }
 }

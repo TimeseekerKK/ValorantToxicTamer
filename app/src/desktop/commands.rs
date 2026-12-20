@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 use vtt_core::{ALL, Change, Settings, UNCATEGORIZED, WheelSettings, sender::Channel};
 use vtt_storage::snapshots;
-use windows::Win32::System::Com::CoCreateGuid;
 
 pub(super) const SEND_TIMER: usize = 8;
 
@@ -269,7 +268,7 @@ impl Desktop {
                 Operation::Change(change, json!({}))
             }
             "create_category" => {
-                let id = format!("{:032x}", unsafe { CoCreateGuid()? }.to_u128());
+                let id = new_category_id()?;
                 let response = json!({"category":id});
                 Operation::Change(
                     Change::Create(Category {

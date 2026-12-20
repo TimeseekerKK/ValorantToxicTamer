@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { fly } from 'svelte/transition';
   import {
     Search,
@@ -12,9 +13,16 @@
   } from 'lucide-svelte';
   import type { CategoryInfo, PageResult, PreviewItem } from '../types';
   import { rpc } from '../bridge';
+  import {
+    clampFocusIndex,
+    computeNextScrollTop,
+    prunePageCache,
+    shouldIgnoreListShortcut,
+  } from '../list_logic';
 
   interface Props {
     local: boolean;
+    modalOpen?: boolean;
     filter: string;
     query: string;
     revision: number;
@@ -36,6 +44,7 @@
 
   let {
     local,
+    modalOpen = false,
     filter,
     query,
     revision,
@@ -58,6 +67,7 @@
   const ROW_HEIGHT = 50;
   const CHUNK = 100;
   const OVERSCAN = 10;
+  const MAX_CACHE_ENTRIES = 1000;
 
   let scrollEl = $state<HTMLDivElement | null>(null);
   let searchEl = $state<HTMLInputElement | null>(null);
@@ -65,8 +75,12 @@
   let viewportHeight = $state(500);
 
   let searchDraft = $state('');
+  let lastSyncedQuery = '';
   let composing = $state(false);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let scrollRaf: number | null = null;
+  let moving = $state(false);
+  let swapping = $state(false);
 
   let batchCategory = $state('uncategorized');
 
@@ -74,13 +88,30 @@
   let cache = $state(new Map<number, PreviewItem>());
   let loadingPages = new Set<number>();
   let cacheVersion = '';
+  let lastScopeKey = '';
 
   let focusIdx = $state<number | null>(null);
   let anchorIdx = $state<number | null>(null);
   let markedRows = $state(new Set<number>());
 
+  onDestroy(() => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
+  });
+
   $effect(() => {
-    searchDraft = query;
+    if (query !== lastSyncedQuery) {
+      lastSyncedQuery = query;
+      if (!composing && document.activeElement !== searchEl) {
+        searchDraft = query;
+      }
+    }
+  });
+
+  $effect(() => {
+    if (!categories.some((c) => c.id === batchCategory)) {
+      batchCategory = 'uncategorized';
+    }
   });
 
   $effect(() => {
@@ -93,16 +124,28 @@
   });
 
   $effect(() => {
-    const key = `${revision}|${filter}|${query}`;
+    const scopeKey = `${filter}|${query}`;
+    const key = `${revision}|${scopeKey}`;
     if (key !== cacheVersion) {
+      const scopeChanged = lastScopeKey !== '' && scopeKey !== lastScopeKey;
+      lastScopeKey = scopeKey;
       cacheVersion = key;
       cache = new Map();
       loadingPages.clear();
-      focusIdx = null;
-      anchorIdx = null;
-      markedRows = new Set();
-      if (scrollEl) scrollEl.scrollTop = 0;
-      scrollTop = 0;
+      focusIdx = clampFocusIndex(focusIdx, filteredCount, scopeChanged);
+      anchorIdx = clampFocusIndex(anchorIdx, filteredCount, scopeChanged);
+      if (scopeChanged) {
+        markedRows = new Set();
+      }
+      const nextTop = computeNextScrollTop(
+        scrollTop,
+        filteredCount,
+        ROW_HEIGHT,
+        viewportHeight,
+        scopeChanged,
+      );
+      scrollTop = nextTop;
+      if (scrollEl) scrollEl.scrollTop = nextTop;
     }
   });
 
@@ -120,6 +163,7 @@
     const firstChunk = Math.floor(startIdx / CHUNK);
     const lastChunk = Math.floor(Math.max(0, endIdx - 1) / CHUNK);
     const expectedKey = cacheVersion;
+    const centerIdx = Math.floor((startIdx + endIdx) / 2);
     for (let c = firstChunk; c <= lastChunk; c++) {
       const offset = c * CHUNK;
       if (offset >= filteredCount) continue;
@@ -135,7 +179,7 @@
             if (cacheVersion !== expectedKey) return;
             const next = new Map(cache);
             res.items.forEach((item, idx) => next.set(res.offset + idx, item));
-            cache = next;
+            cache = prunePageCache(next, centerIdx, MAX_CACHE_ENTRIES);
           })
           .catch((err) => {
             if (cacheVersion === expectedKey) {
@@ -143,11 +187,32 @@
             }
           })
           .finally(() => {
-            loadingPages.delete(c);
+            if (cacheVersion === expectedKey) {
+              loadingPages.delete(c);
+            }
           });
       }
     }
   });
+
+  function handleScroll(e: Event) {
+    const nextTop = (e.currentTarget as HTMLDivElement).scrollTop;
+    if (scrollRaf !== null) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = null;
+      scrollTop = nextTop;
+    });
+  }
+
+  async function swapRow(row: number, direction: 'up' | 'down') {
+    if (swapping) return;
+    swapping = true;
+    try {
+      await onSwapRow(row, direction);
+    } finally {
+      swapping = false;
+    }
+  }
 
   function scheduleSearch(val: string) {
     if (debounceTimer) clearTimeout(debounceTimer);
@@ -219,6 +284,7 @@
   }
 
   function onListKeyDown(e: KeyboardEvent) {
+    if (modalOpen) return;
     if (e.ctrlKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       searchEl?.focus();
@@ -230,11 +296,7 @@
       onAddMessage();
       return;
     }
-    if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') {
-      if (e.key === 'Escape' && searchDraft) {
-        e.preventDefault();
-        clearSearch();
-      }
+    if (shouldIgnoreListShortcut(e.target as HTMLElement | null, modalOpen)) {
       return;
     }
     if (filteredCount === 0) return;
@@ -317,6 +379,13 @@
         bind:this={searchEl}
         value={searchDraft}
         oninput={handleSearchInput}
+        onkeydown={(e) => {
+          if (e.key === 'Escape' && searchDraft) {
+            e.preventDefault();
+            e.stopPropagation();
+            clearSearch();
+          }
+        }}
         oncompositionstart={() => (composing = true)}
         oncompositionend={(e) => {
           composing = false;
@@ -350,16 +419,16 @@
   </div>
 
   <!-- Sub-header info bar -->
-  <div class="flex items-center justify-between border-b border-hairline bg-canvas/45 px-4 py-1.5 text-[11px] text-muted">
-    <span class="tabular font-medium text-ink-soft">{activeFilterName} · {countLabel}</span>
-    <span>{local ? '单击编辑 · 空格/Ctrl 勾选 · Shift 连选' : '只读预览模式'}</span>
+  <div class="flex items-center justify-between gap-2 border-b border-hairline bg-canvas/45 px-4 py-1.5 text-[11px] text-muted">
+    <span class="tabular min-w-0 truncate font-medium text-ink-soft">{activeFilterName} · {countLabel}</span>
+    <span class="min-w-0 truncate text-right">{local ? '单击编辑 · 空格/Ctrl 勾选 · Shift 连选' : '只读预览模式'}</span>
   </div>
 
   <!-- Virtualized Message List -->
   <div
     bind:this={scrollEl}
     bind:clientHeight={viewportHeight}
-    onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
+    onscroll={handleScroll}
     class="editorial-scroll relative flex-1 overflow-y-auto"
   >
     {#if filteredCount === 0}
@@ -422,6 +491,8 @@
             {#if local && item}
               <button
                 type="button"
+                role="checkbox"
+                aria-checked={isMarked}
                 onclick={(e) => {
                   e.stopPropagation();
                   toggleMark(item.row, idx, e.shiftKey);
@@ -446,7 +517,7 @@
                 onclick={(e) => handleRowClick(e, item, idx)}
                 class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2"
               >
-                <span class="tabular w-10 shrink-0 font-mono text-[11px] text-muted">#{item.row + 1}</span>
+                <span class="tabular w-12 shrink-0 font-mono text-[11px] text-muted">#{item.row + 1}</span>
                 <span
                   data-selectable="true"
                   class="min-w-0 flex-1 truncate text-ink {isNext ? 'font-semibold' : ''}"
@@ -456,30 +527,32 @@
                   {item.text}
                 </span>
                 {#if filter === 'all'}
-                  <span class="shrink-0 rounded-[3px] border border-hairline bg-canvas/70 px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+                  <span class="max-w-[140px] shrink-0 truncate rounded-[3px] border border-hairline bg-canvas/70 px-2 py-0.5 text-[11px] font-medium text-ink-soft">
                     {item.category_name}
                   </span>
                 {/if}
               </div>
 
               {#if local}
-                <div class="ml-2 flex shrink-0 items-center gap-0.5 rounded-[4px] border border-hairline-strong bg-surface p-0.5 opacity-0 shadow-xs transition-opacity group-hover:opacity-100">
+                <div class="ml-2 flex shrink-0 items-center gap-0.5 rounded-[4px] border border-hairline-strong bg-surface p-0.5 opacity-0 shadow-xs transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                   {#if !query.trim()}
                     <button
                       type="button"
-                      disabled={idx === 0}
-                      onclick={() => onSwapRow(item.row, 'up')}
+                      disabled={idx === 0 || swapping}
+                      onclick={() => void swapRow(item.row, 'up')}
                       class="rounded-[3px] p-1 text-muted transition-colors hover:bg-surface-hover hover:text-ink disabled:opacity-25"
                       title="上移一条"
+                      aria-label="上移一条"
                     >
                       <ArrowUp class="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
-                      disabled={idx === filteredCount - 1}
-                      onclick={() => onSwapRow(item.row, 'down')}
+                      disabled={idx === filteredCount - 1 || swapping}
+                      onclick={() => void swapRow(item.row, 'down')}
                       class="rounded-[3px] p-1 text-muted transition-colors hover:bg-surface-hover hover:text-ink disabled:opacity-25"
                       title="下移一条"
+                      aria-label="下移一条"
                     >
                       <ArrowDown class="h-3.5 w-3.5" />
                     </button>
@@ -489,6 +562,7 @@
                     onclick={() => onEditMessage(item)}
                     class="rounded-[3px] p-1 text-muted transition-colors hover:bg-surface-hover hover:text-ink"
                     title="编辑"
+                    aria-label="编辑消息"
                   >
                     <Pencil class="h-3.5 w-3.5" />
                   </button>
@@ -497,6 +571,7 @@
                     onclick={() => onDeleteRows([item])}
                     class="rounded-[3px] p-1 text-muted transition-colors hover:bg-valorant/12 hover:text-valorant"
                     title="删除"
+                    aria-label="删除消息"
                   >
                     <Trash2 class="h-3.5 w-3.5" />
                   </button>
@@ -515,7 +590,7 @@
   {#if markedRows.size > 0 && local}
     <div
       transition:fly={{ y: 10, duration: 160 }}
-      class="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2.5 rounded-[5px] border border-valorant/80 bg-ink px-4 py-2 text-surface shadow-xl"
+      class="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-[5px] border border-valorant/80 bg-ink px-4 py-2 text-surface shadow-xl"
     >
       <span class="tabular text-xs font-semibold text-white">已选 {markedRows.size} 项</span>
       <span class="text-white/25">|</span>
@@ -529,12 +604,19 @@
       </select>
       <button
         type="button"
+        disabled={moving}
         onclick={async () => {
+          if (moving) return;
+          moving = true;
           const rows = Array.from(markedRows);
-          markedRows = new Set();
-          await onMoveRows(rows, batchCategory);
+          try {
+            await onMoveRows(rows, batchCategory);
+            markedRows = new Set();
+          } finally {
+            moving = false;
+          }
         }}
-        class="flex items-center gap-1 rounded-[3px] border border-white/20 bg-white/10 px-2.5 py-1 text-xs text-white transition-colors hover:bg-white/20"
+        class="flex items-center gap-1 rounded-[3px] border border-white/20 bg-white/10 px-2.5 py-1 text-xs text-white transition-colors hover:bg-white/20 disabled:opacity-50"
       >
         <FolderInput class="h-3.5 w-3.5" />
         <span>移动</span>

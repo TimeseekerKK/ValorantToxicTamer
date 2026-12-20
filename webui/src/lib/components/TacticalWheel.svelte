@@ -108,6 +108,7 @@
     hoverId = nextId;
     if (sorting) return;
     if (!opt) {
+      previewRequest++;
       livePreview = preview;
       return;
     }
@@ -469,7 +470,7 @@
               {idx + 2}
             </span>
             <p class="min-w-0 flex-1 truncate text-ink" title={item.text}>{item.text}</p>
-            <span class="shrink-0 text-[10px] text-muted">{item.category_name}</span>
+            <span class="max-w-[110px] shrink-0 truncate text-[10px] text-muted">{item.category_name}</span>
           </div>
         {/each}
       </div>

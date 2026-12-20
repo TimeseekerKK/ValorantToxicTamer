@@ -37,6 +37,8 @@ pub struct View {
     anchor: Option<usize>,
     pub query: String,
     pub wheel: Wheel,
+    folded_revision: Option<u64>,
+    folded_texts: Vec<String>,
 }
 
 pub struct EmptySearch {
@@ -65,6 +67,8 @@ impl View {
             anchor: None,
             query: String::new(),
             wheel,
+            folded_revision: None,
+            folded_texts: Vec::new(),
         }
     }
 
@@ -76,13 +80,51 @@ impl View {
     fn refilter(&mut self) {
         self.clear_focus();
         self.marked.clear();
-        self.rows = self.session.library().search(&self.query, &self.filter);
+        let trimmed = self.query.trim();
+        let lib = self.session.library();
+        if trimmed.is_empty() {
+            self.rows = lib
+                .messages
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| (self.filter == ALL || self.filter == m.category).then_some(i))
+                .collect();
+        } else {
+            let revision = self.session.revision();
+            if self.folded_revision != Some(revision) {
+                self.folded_texts = lib
+                    .messages
+                    .iter()
+                    .map(|m| vtt_core::fold_text(&m.text))
+                    .collect();
+                self.folded_revision = Some(revision);
+            }
+            let key = vtt_core::fold_text(trimmed);
+            self.rows = lib
+                .messages
+                .iter()
+                .zip(self.folded_texts.iter())
+                .enumerate()
+                .filter_map(|(i, (m, folded))| {
+                    ((self.filter == ALL || self.filter == m.category) && folded.contains(&key))
+                        .then_some(i)
+                })
+                .collect();
+        }
         self.top = 0;
     }
 
     pub fn set_filter(&mut self, category: String) {
         self.filter = category;
         self.refilter();
+    }
+
+    pub fn set_filter_and_query(&mut self, category: String, query: String) {
+        if self.filter != category || self.query != query {
+            self.filter = category;
+            self.query = query;
+            self.refilter();
+        }
     }
 
     pub fn result_count(&self) -> String {
@@ -311,5 +353,38 @@ mod tests {
         view.reload(&[]);
         assert_eq!(view.filter, ALL);
         assert_eq!(view.rows.len(), 30);
+    }
+
+    #[test]
+    fn set_filter_and_query_refreshes_fold_cache_after_revision_change() {
+        let mut lib = Library::default();
+        lib.categories.push(Category {
+            id: "a".into(),
+            name: "A".into(),
+        });
+        lib.messages = vec![
+            Message {
+                text: "Hello Mid".into(),
+                category: "a".into(),
+            },
+            Message {
+                text: "Push Site".into(),
+                category: UNCATEGORIZED.into(),
+            },
+        ];
+        let mut view = View::new(Session::new(lib).unwrap(), &[]);
+        view.set_filter_and_query("a".into(), "HELLO".into());
+        assert_eq!(view.rows, [0]);
+        assert_eq!(view.folded_revision, Some(0));
+
+        view.session
+            .apply(Change::Edit(vec![(0, "Hold Flank".into())]), |_| Ok(()))
+            .unwrap();
+        view.set_filter_and_query("a".into(), "flank".into());
+        assert_eq!(view.rows, [0]);
+        assert_eq!(view.folded_revision, Some(1));
+
+        view.set_filter_and_query("a".into(), "hello".into());
+        assert!(view.rows.is_empty());
     }
 }

@@ -20,7 +20,14 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "TimeseekerKK/ValorantToxicTamer"
 MANIFEST_URL = f"https://timeseekerkk.github.io/ValorantToxicTamer/updates.json"
+MAX_INSTALLER_SIZE = 256 * 1024 * 1024
 VERSION_RE = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-beta(?:\.([1-9]\d*))?)?")
+
+
+def is_official_remote(remote):
+    cleaned = remote.strip().casefold().removesuffix(".git")
+    repo = REPOSITORY.casefold()
+    return cleaned in {f"https://github.com/{repo}", f"git@github.com:{repo}"}
 
 
 def atomic_json(path, payload):
@@ -86,8 +93,8 @@ def validate_manifest(payload):
             or parsed.fragment
         ):
             raise ValueError("更新文件地址不属于本项目的 GitHub Release 安装包。")
-        if type(item["size"]) is not int or item["size"] <= 0:
-            raise ValueError("更新文件大小无效。")
+        if type(item["size"]) is not int or not (0 < item["size"] <= MAX_INSTALLER_SIZE):
+            raise ValueError("更新文件大小无效或超过上限。")
         if not isinstance(item["digest"], str) or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", item["digest"]):
             raise ValueError("更新清单缺少有效的 SHA-256 校验信息。")
         releases[channel] = item
@@ -197,7 +204,7 @@ def wait_for_manifest(payload, *, timeout=300):
 def publish(payload):
     """Commit with an isolated index, preserve other files, and never force-push."""
     remote = run(["git", "remote", "get-url", "origin"], text=True).strip()
-    if remote.casefold().removesuffix(".git") != f"https://github.com/{REPOSITORY}".casefold():
+    if not is_official_remote(remote):
         raise ValueError("origin 不是本项目的官方仓库，停止发布。")
     refs = run(["git", "ls-remote", "--heads", "origin", "refs/heads/gh-pages"], text=True).split()
     parent = refs[0] if refs else None
@@ -205,11 +212,17 @@ def publish(payload):
         run(["git", "fetch", "origin", "refs/heads/gh-pages"])
         if run(["git", "rev-parse", "FETCH_HEAD"], text=True).strip() != parent:
             raise ValueError("gh-pages 已发生并发变化，请重新生成并发布。")
-        previous = validate_manifest(json.loads(run(["git", "show", f"{parent}:updates.json"], text=True)))
         current = validate_manifest(payload)
-        for channel, release in previous.items():
-            if channel not in current or version_tuple(current[channel]["version"]) < version_tuple(release["version"]):
-                raise ValueError("新清单落后于已发布清单，请重新读取 Release 后再发布。")
+        previous = None
+        try:
+            raw_prev = run(["git", "show", f"{parent}:updates.json"], text=True)
+            previous = validate_manifest(json.loads(raw_prev))
+        except (subprocess.CalledProcessError, ValueError):
+            previous = None
+        if previous:
+            for channel, release in previous.items():
+                if channel not in current or version_tuple(current[channel]["version"]) < version_tuple(release["version"]):
+                    raise ValueError("新清单落后于已发布清单，请重新读取 Release 后再发布。")
     with tempfile.TemporaryDirectory(prefix="vtt-feed-index-") as directory:
         environment = {**os.environ, "GIT_INDEX_FILE": str(Path(directory) / "index")}
         run(["git", "read-tree", parent] if parent else ["git", "read-tree", "--empty"], env=environment)
