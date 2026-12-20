@@ -4,7 +4,7 @@
 
 把常用消息按类别整理，在游戏中按快捷键发送到队伍或全体聊天。支持多类别交替发送、独立发送进度、中文输入、消息搜索、TXT 导入导出、JSON 备份恢复、本机 MCP 服务，以及正式版 / Beta 双渠道更新。
 
-**运行平台：** Windows 10 / 11　·　**当前源码版本：** `v3.2.0-beta.1`
+**运行平台：** Windows 10 / 11　·　**当前源码版本：** `v3.2.0-beta.2`
 
 [下载程序](https://github.com/TimeseekerKK/ValorantToxicTamer/releases) · [快速开始](#快速开始) · [核心功能](#核心功能) · [本机 MCP](#本机-mcp) · [工作原理与安全边界](#工作原理与安全边界) · [常见问题](#常见问题) · [免责声明](#免责声明) · [许可证](#许可证)
 
@@ -17,7 +17,7 @@
 ## 快速开始
 
 1. 前往 [Releases](https://github.com/TimeseekerKK/ValorantToxicTamer/releases) 下载安装包 `ValorantToxicTamer-Setup-v<完整版本号>.exe`（或免安装单文件 `ValorantToxicTamer.exe`）。
-2. 运行安装包并选择目录（例如选择 `D:\Apps` 会安装到 `D:\Apps\ValorantToxicTamer`）。启动时会通过 UAC 请求管理员权限（便于向以管理员权限运行的游戏发送消息）；在 UAC 中选择“否”时按普通权限继续运行。开启登录启动后，每次登录也会弹出 UAC 确认。
+2. 运行安装包并选择目录（例如选择 `D:\Apps` 会安装到 `D:\Apps\ValorantToxicTamer`）。启动时会通过 UAC 请求管理员权限（便于向以管理员权限运行的游戏发送消息）；在 UAC 中选择“否”时不会启动软件。开启登录启动后，每次登录也会弹出 UAC 确认。
 3. 在主窗口添加消息，或点击左下角 **「导入 / 导出 → 导入 TXT…」** 批量导入。打开 **「软件设置」**，开启 **「启用游戏发送快捷键」**（如需以后每次启动自动生效，可开启 **「启动软件自动开启发送快捷键」**）并保存。
 4. 切回 Valorant，**关闭游戏聊天框并松开 Shift / Ctrl / Alt / Win**，按 **F8**（队伍）或 **F9**（全体）发送。
 
