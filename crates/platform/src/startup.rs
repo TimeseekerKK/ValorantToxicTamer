@@ -109,8 +109,18 @@ fn update(
     Ok(())
 }
 
-/// Only called for an explicit --admin launch, before opening the data directory.
-pub fn relaunch_admin() -> Result<bool, String> {
+pub const ELEVATED_MARKER: &str = "--elevated";
+
+fn elevated_params(mode: &str) -> String {
+    if mode.is_empty() {
+        ELEVATED_MARKER.into()
+    } else {
+        format!("{mode} {ELEVATED_MARKER}")
+    }
+}
+
+/// Called on normal desktop startup before opening the data directory.
+pub fn relaunch_admin(mode: &str) -> Result<bool, String> {
     if unsafe { IsUserAnAdmin() }.as_bool() {
         return Ok(false);
     }
@@ -120,7 +130,7 @@ pub fn relaunch_admin() -> Result<bool, String> {
             None,
             w!("runas"),
             &HSTRING::from(exe.as_os_str()),
-            w!("--show"),
+            &HSTRING::from(elevated_params(mode)),
             PCWSTR::null(),
             SW_SHOWNORMAL,
         )
@@ -164,5 +174,11 @@ mod tests {
         assert!(update(&cmd, false, Some(vec![1]), |_| panic!(), || panic!()).is_err());
         assert!(update(&cmd, true, None, |_| Err("access".into()), || panic!()).is_err());
         assert!(save(false, false, || Ok(())).is_ok());
+    }
+
+    #[test]
+    fn elevated_params_preserve_mode_and_marker() {
+        assert_eq!(elevated_params(""), "--elevated");
+        assert_eq!(elevated_params("--tray"), "--tray --elevated");
     }
 }

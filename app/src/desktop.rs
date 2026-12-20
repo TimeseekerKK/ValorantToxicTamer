@@ -714,6 +714,9 @@ fn create_with_log(
             icon,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
         };
+        // Allow Explorer (medium integrity) to deliver taskbar notifications when elevated.
+        let _ = ChangeWindowMessageFilterEx(hwnd, app.taskbar_created, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, vtt_platform::TRAY_EVENT, MSGFLT_ALLOW, None);
         if let Some(dir) = app.local.as_ref().map(|local| local.dir.clone()) {
             if app.tray.is_none() {
                 app.journal.event("tray", "注册失败");
@@ -789,6 +792,12 @@ fn events(hwnd: HWND, hidden: bool) -> Result<()> {
 
 pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
     let start = Instant::now();
+    let (args, elevated) = match args.split_last() {
+        Some((last, rest)) if last.to_str() == Some(vtt_platform::startup::ELEVATED_MARKER) => {
+            (rest, true)
+        }
+        _ => (args, false),
+    };
     let mode = args.first().and_then(|s| s.to_str()).unwrap_or("");
     if mode == "--import-data" && args.len() == 2 {
         let target = env::current_exe()?
@@ -798,8 +807,18 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         vtt_storage::migration::Transfer::prepare(Path::new(&args[1]), &target)?.commit()?;
         return Ok(());
     }
-    if mode == "--admin" && args.len() == 1 && vtt_platform::startup::relaunch_admin()? {
-        return Ok(());
+    let desktop_start = matches!(
+        (mode, args.len()),
+        ("", 0) | ("--tray" | "--show" | "--admin" | "--legacy-ui", 1)
+    );
+    let mut elevation_failed = false;
+    if desktop_start && !elevated {
+        let relaunch_mode = if mode == "--admin" { "--show" } else { mode };
+        match vtt_platform::startup::relaunch_admin(relaunch_mode) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(_) => elevation_failed = true,
+        }
     }
     let mut journal = diagnostics::Journal::default();
     let (view, local) = match (mode, args.len()) {
@@ -809,8 +828,14 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
                 .ok_or("无法定位程序目录")?
                 .join("data");
             journal = diagnostics::Journal::open(dir.with_file_name("logs"));
-            let (view, local) =
+            let (mut view, local) =
                 Local::open(dir).inspect_err(|_| journal.event("storage", "打开本地库失败"))?;
+            if elevation_failed {
+                journal.event("startup", "管理员启动未获授权，按普通权限运行");
+                view.status =
+                    "未获得管理员权限，已按普通权限运行。若游戏以管理员身份运行，快捷键可能无法发送。"
+                        .into();
+            }
             (view, Some(local))
         }
         ("--demo", 1) | ("--startup-check" | "--performance-check", 2) | ("--snapshot", 2 | 5) => {
