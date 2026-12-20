@@ -811,13 +811,18 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         (mode, args.len()),
         ("", 0) | ("--tray" | "--show" | "--admin" | "--legacy-ui", 1)
     );
-    let mut elevation_failed = false;
-    if desktop_start && !elevated {
-        let relaunch_mode = if mode == "--admin" { "--show" } else { mode };
-        match vtt_platform::startup::relaunch_admin(relaunch_mode) {
-            Ok(true) => return Ok(()),
-            Ok(false) => {}
-            Err(_) => elevation_failed = true,
+    if desktop_start {
+        if elevated {
+            if !vtt_platform::startup::is_admin() {
+                return Err("未获得管理员权限，程序无法启动。".into());
+            }
+        } else {
+            let relaunch_mode = if mode == "--admin" { "--show" } else { mode };
+            match vtt_platform::startup::relaunch_admin(relaunch_mode)? {
+                vtt_platform::startup::Elevation::AlreadyAdmin => {}
+                vtt_platform::startup::Elevation::Relaunched
+                | vtt_platform::startup::Elevation::Cancelled => return Ok(()),
+            }
         }
     }
     let mut journal = diagnostics::Journal::default();
@@ -828,14 +833,8 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
                 .ok_or("无法定位程序目录")?
                 .join("data");
             journal = diagnostics::Journal::open(dir.with_file_name("logs"));
-            let (mut view, local) =
+            let (view, local) =
                 Local::open(dir).inspect_err(|_| journal.event("storage", "打开本地库失败"))?;
-            if elevation_failed {
-                journal.event("startup", "管理员启动未获授权，按普通权限运行");
-                view.status =
-                    "未获得管理员权限，已按普通权限运行。若游戏以管理员身份运行，快捷键可能无法发送。"
-                        .into();
-            }
             (view, Some(local))
         }
         ("--demo", 1) | ("--startup-check" | "--performance-check", 2) | ("--snapshot", 2 | 5) => {

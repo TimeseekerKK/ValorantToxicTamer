@@ -2,7 +2,7 @@
 use std::path::Path;
 use windows::{
     Win32::{
-        Foundation::ERROR_FILE_NOT_FOUND,
+        Foundation::{ERROR_CANCELLED, ERROR_FILE_NOT_FOUND},
         System::Registry::*,
         UI::{Shell::*, WindowsAndMessaging::SW_SHOWNORMAL},
     },
@@ -119,29 +119,39 @@ fn elevated_params(mode: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elevation {
+    AlreadyAdmin,
+    Relaunched,
+    Cancelled,
+}
+
+pub fn is_admin() -> bool {
+    unsafe { IsUserAnAdmin() }.as_bool()
+}
+
 /// Called on normal desktop startup before opening the data directory.
-pub fn relaunch_admin(mode: &str) -> Result<bool, String> {
-    if unsafe { IsUserAnAdmin() }.as_bool() {
-        return Ok(false);
+pub fn relaunch_admin(mode: &str) -> Result<Elevation, String> {
+    if is_admin() {
+        return Ok(Elevation::AlreadyAdmin);
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let status = unsafe {
-        ShellExecuteW(
-            None,
-            w!("runas"),
-            &HSTRING::from(exe.as_os_str()),
-            &HSTRING::from(elevated_params(mode)),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
+    let exe_h = HSTRING::from(exe.as_os_str());
+    let params_h = HSTRING::from(elevated_params(mode));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe_h.as_ptr()),
+        lpParameters: PCWSTR(params_h.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
     };
-    if status.0 as isize <= 32 {
-        return Err(format!(
-            "管理员启动已取消或失败（代码 {}）。",
-            status.0 as isize
-        ));
+    match unsafe { ShellExecuteExW(&mut info) } {
+        Ok(()) => Ok(Elevation::Relaunched),
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(Elevation::Cancelled),
+        Err(e) => Err(format!("管理员启动失败（{e}）。")),
     }
-    Ok(true)
 }
 
 #[cfg(test)]
