@@ -39,7 +39,7 @@ pub fn serve(raw_path: &str) -> Response<Cow<'static, [u8]>> {
         Some(asset) => Response::builder()
             .status(200)
             .header(CONTENT_TYPE, mime_for(resolved))
-            .header("Cache-Control", "no-cache")
+            .header("Cache-Control", "no-store")
             .header("Content-Security-Policy", CSP)
             .header("X-Content-Type-Options", "nosniff")
             .body(asset.data)

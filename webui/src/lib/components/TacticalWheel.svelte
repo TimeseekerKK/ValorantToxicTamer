@@ -244,9 +244,6 @@
           <stop offset="0%" stop-color="#FF5463" />
           <stop offset="100%" stop-color="#E03040" />
         </linearGradient>
-        <filter id="hubShadow" x="-20%" y="-20%" width="140%" height="140%">
-          <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#111822" flood-opacity="0.12" />
-        </filter>
       </defs>
 
       <!-- Recessed dial plate ring -->
@@ -373,12 +370,12 @@
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <g
         class="cursor-pointer"
-        filter="url(#hubShadow)"
         onclick={() => {
           cancelDraft();
           void onUseAll();
         }}
       >
+        <circle cx={CX} cy={CY + 2} r={R_INNER - 5} fill="rgba(17, 24, 34, 0.08)" />
         <circle
           cx={CX}
           cy={CY}

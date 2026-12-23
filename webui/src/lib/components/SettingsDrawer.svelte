@@ -118,7 +118,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     transition:fade={{ duration: 150 }}
-    class="fixed inset-0 z-40 flex justify-end bg-ink/30 backdrop-blur-[1.5px]"
+    class="fixed inset-0 z-40 flex justify-end bg-ink/35"
     onclick={(e) => {
       if (e.target === e.currentTarget) onClose();
     }}

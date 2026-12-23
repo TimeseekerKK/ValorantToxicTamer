@@ -26,10 +26,26 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, LoadIconW, SendMessageW, WM_SETICON},
 };
 use windows::core::PCWSTR;
-use wry::{ScrollBarStyle, Theme, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{
+    MemoryUsageLevel, ScrollBarStyle, Theme, WebContext, WebViewBuilder, WebViewBuilderExtWindows,
+    WebViewExtWindows,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: usize = 2 * 1024 * 1024;
+const WEBVIEW_BROWSER_ARGS: &str = concat!(
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,SpellCheck ",
+    "--disable-gpu ",
+    "--disable-extensions ",
+    "--disable-background-networking ",
+    "--disable-sync ",
+    "--disable-component-update ",
+    "--disable-domain-reliability ",
+    "--renderer-process-limit=1 ",
+    "--disk-cache-size=1 ",
+    "--media-cache-size=1 ",
+    "--js-flags=--max-old-space-size=64"
+);
 
 #[derive(Debug)]
 enum UserEvent {
@@ -37,6 +53,7 @@ enum UserEvent {
     Eval(String),
     Focus { search: bool, panel: Option<String> },
     RevealFallback,
+    TrimMemory,
     Quit,
 }
 
@@ -233,6 +250,7 @@ pub fn run() -> Result<()> {
     let nav_origin = dev_origin.clone();
     let ipc_proxy = proxy.clone();
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_additional_browser_args(WEBVIEW_BROWSER_ARGS)
         .with_theme(Theme::Light)
         .with_background_color((231, 227, 219, 255))
         .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
@@ -249,6 +267,7 @@ pub fn run() -> Result<()> {
         })
         .build(&window)?;
 
+    let trim_proxy = proxy.clone();
     let fallback_proxy = proxy;
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(1500));
@@ -257,6 +276,7 @@ pub fn run() -> Result<()> {
 
     let mut revealed = false;
     let mut bridge_ready = false;
+    let mut trim_scheduled = false;
     let mut pending_focus_search = initial_focus_search;
 
     event_loop.run(move |event, _, control_flow| {
@@ -268,14 +288,31 @@ pub fn run() -> Result<()> {
             } => {
                 *control_flow = ControlFlow::Exit;
             }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(false),
+                ..
+            } => {
+                let _ = webview.set_memory_usage_level(MemoryUsageLevel::Low);
+            }
             Event::UserEvent(UserEvent::Quit) => {
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::TrimMemory) => {
+                let _ = webview.set_memory_usage_level(MemoryUsageLevel::Low);
             }
             Event::UserEvent(UserEvent::RevealFallback) => {
                 if !revealed {
                     revealed = true;
                     window.set_visible(true);
                     window.set_focus();
+                }
+                if !trim_scheduled {
+                    trim_scheduled = true;
+                    let tx = trim_proxy.clone();
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(1500));
+                        let _ = tx.send_event(UserEvent::TrimMemory);
+                    });
                 }
             }
             Event::UserEvent(UserEvent::Focus { search, panel }) => {
@@ -322,6 +359,14 @@ pub fn run() -> Result<()> {
                                 window.set_visible(true);
                                 window.set_focus();
                             }
+                            if !trim_scheduled {
+                                trim_scheduled = true;
+                                let tx = trim_proxy.clone();
+                                thread::spawn(move || {
+                                    thread::sleep(Duration::from_millis(1500));
+                                    let _ = tx.send_event(UserEvent::TrimMemory);
+                                });
+                            }
                             if pending_focus_search {
                                 pending_focus_search = false;
                                 let _ = webview.evaluate_script(
@@ -338,7 +383,10 @@ pub fn run() -> Result<()> {
                         "drag" => {
                             let _ = window.drag_window();
                         }
-                        "minimize" => window.set_minimized(true),
+                        "minimize" => {
+                            window.set_minimized(true);
+                            let _ = webview.set_memory_usage_level(MemoryUsageLevel::Low);
+                        }
                         "toggle_maximize" => window.set_maximized(!window.is_maximized()),
                         "close" => *control_flow = ControlFlow::Exit,
                         _ => (),
@@ -378,5 +426,22 @@ mod tests {
             "http://127.0.0.1:5173.evil.com/",
             dev.as_deref()
         ));
+    }
+
+    #[test]
+    fn browser_args_keep_wry_defaults_and_memory_limits() {
+        for flag in [
+            "msWebOOUI",
+            "msPdfOOUI",
+            "msSmartScreenProtection",
+            "--disable-gpu",
+            "--disk-cache-size=1",
+            "--js-flags=--max-old-space-size=64",
+        ] {
+            assert!(
+                WEBVIEW_BROWSER_ARGS.contains(flag),
+                "missing expected WebView2 flag: {flag}"
+            );
+        }
     }
 }

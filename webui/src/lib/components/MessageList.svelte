@@ -66,8 +66,8 @@
 
   const ROW_HEIGHT = 50;
   const CHUNK = 100;
-  const OVERSCAN = 10;
-  const MAX_CACHE_ENTRIES = 1000;
+  const OVERSCAN = 6;
+  const MAX_CACHE_ENTRIES = 400;
 
   let scrollEl = $state<HTMLDivElement | null>(null);
   let searchEl = $state<HTMLInputElement | null>(null);
