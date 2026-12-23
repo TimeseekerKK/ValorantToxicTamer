@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import { X, RefreshCw, Download, ShieldCheck, AlertTriangle, Wrench } from 'lucide-svelte';
   import type { UpdateState } from '../types';
   import { rpc } from '../bridge';
+  import { createUpdateFlow } from '../update_flow';
 
   interface Props {
     open: boolean;
@@ -13,108 +15,49 @@
 
   let updateState = $state<UpdateState | null>(null);
   let loading = $state(false);
+  let submitting = $state(false);
   let error = $state('');
   let confirmInstall = $state(false);
-  let timer: ReturnType<typeof setInterval> | null = null;
 
-  function stopPolling() {
-    if (timer) {
-      clearInterval(timer);
-      timer = null;
-    }
-  }
+  const flow = createUpdateFlow({
+    rpc,
+    onChange(snap) {
+      updateState = snap.state;
+      loading = snap.loading;
+      submitting = snap.submitting;
+      error = snap.error;
+      confirmInstall = snap.confirmInstall;
+    },
+    scheduleTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearScheduledTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
 
   $effect(() => {
     if (open) {
-      error = '';
-      confirmInstall = false;
-      void fetchState();
+      untrack(() => flow.open());
       return () => {
-        stopPolling();
-        if (updateState?.busy) {
-          void rpc('update_cancel').catch(() => {});
-        }
+        untrack(() => flow.close());
       };
-    } else {
-      stopPolling();
     }
   });
 
-  function syncPolling(next: UpdateState) {
-    if (next.busy && !timer) {
-      timer = setInterval(() => void fetchState(), 200);
-    } else if (!next.busy) {
-      stopPolling();
-    }
+  function setChannel(channel: 'stable' | 'beta', repair = false) {
+    void flow.setChannel(channel, repair);
   }
 
-  async function fetchState() {
-    if (!updateState) loading = true;
-    try {
-      const next = await rpc<UpdateState>('update_state');
-      if (!open) return;
-      updateState = next;
-      syncPolling(next);
-    } catch (err) {
-      stopPolling();
-      error = err instanceof Error ? err.message : String(err);
-    } finally {
-      loading = false;
-    }
+  function startCheck() {
+    void flow.startCheck();
   }
 
-  async function setChannel(channel: 'stable' | 'beta', repair = false) {
-    if (!updateState || updateState.busy) return;
-    error = '';
-    confirmInstall = false;
-    try {
-      const next = await rpc<UpdateState>('update_set_channel', { channel, repair });
-      updateState = next;
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
+  function startDownload() {
+    void flow.startDownload();
   }
 
-  async function startCheck() {
-    if (!updateState || updateState.busy) return;
-    error = '';
-    confirmInstall = false;
-    try {
-      const next = await rpc<UpdateState>('update_check');
-      updateState = next;
-      syncPolling(next);
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
-  }
-
-  async function startDownload() {
-    if (!updateState || updateState.busy) return;
-    error = '';
-    confirmInstall = false;
-    try {
-      const next = await rpc<UpdateState>('update_download');
-      updateState = next;
-      syncPolling(next);
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
-  }
-
-  async function runInstall() {
-    error = '';
-    try {
-      await rpc('update_install');
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
+  function runInstall() {
+    void flow.runInstall();
   }
 
   function handleClose() {
-    stopPolling();
-    if (updateState?.busy) {
-      void rpc('update_cancel').catch(() => {});
-    }
     onClose();
   }
 
@@ -123,6 +66,8 @@
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
+
+  let busyOrSubmitting = $derived(Boolean(updateState?.busy || submitting));
 
   let progressPct = $derived.by(() => {
     if (!updateState || !updateState.expected) return 0;
@@ -174,7 +119,7 @@
               </div>
               <button
                 type="button"
-                onclick={() => void fetchState()}
+                onclick={() => flow.retry()}
                 class="rounded-[4px] border border-hairline-strong bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover"
               >
                 重新加载
@@ -194,7 +139,7 @@
                 {#if updateState.invalid_prefs}
                   <button
                     type="button"
-                    disabled={updateState.busy}
+                    disabled={busyOrSubmitting}
                     onclick={() => void setChannel('stable', true)}
                     class="flex items-center gap-1 rounded-[4px] border border-amber-600/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/20 disabled:opacity-45"
                   >
@@ -206,7 +151,7 @@
                 <div class="inline-flex rounded-[4px] border border-hairline-strong bg-paper p-0.5 text-xs">
                   <button
                     type="button"
-                    disabled={updateState.busy}
+                    disabled={busyOrSubmitting}
                     onclick={() => void setChannel('stable')}
                     class="rounded-[3px] px-3 py-1 font-medium transition-colors disabled:opacity-50 {updateState.channel === 'stable'
                       ? 'bg-ink text-white'
@@ -216,7 +161,7 @@
                   </button>
                   <button
                     type="button"
-                    disabled={updateState.busy}
+                    disabled={busyOrSubmitting}
                     onclick={() => void setChannel('beta')}
                     class="rounded-[3px] px-3 py-1 font-medium transition-colors disabled:opacity-50 {updateState.channel === 'beta'
                       ? 'bg-valorant text-white'
@@ -322,15 +267,16 @@
                 <div class="mt-2.5 flex justify-end gap-2">
                   <button
                     type="button"
-                    onclick={() => (confirmInstall = false)}
+                    onclick={() => flow.setConfirmInstall(false)}
                     class="rounded-[3px] border border-hairline-strong bg-surface px-3 py-1 text-[11px] text-ink"
                   >
                     暂不安装
                   </button>
                   <button
                     type="button"
+                    disabled={submitting}
                     onclick={runInstall}
-                    class="rounded-[3px] bg-valorant px-3 py-1 text-[11px] font-semibold text-white"
+                    class="rounded-[3px] bg-valorant px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-45"
                   >
                     确认并退出安装
                   </button>
@@ -349,7 +295,7 @@
         <div class="mt-auto flex items-center justify-between border-t border-hairline pt-4">
           <button
             type="button"
-            disabled={!updateState || updateState.busy}
+            disabled={!updateState || busyOrSubmitting}
             onclick={startCheck}
             class="flex items-center gap-1.5 rounded-[4px] border border-hairline-strong bg-surface px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover disabled:opacity-45"
           >
@@ -361,7 +307,7 @@
             {#if updateState?.verified}
               <button
                 type="button"
-                onclick={() => (confirmInstall = true)}
+                onclick={() => flow.setConfirmInstall(true)}
                 class="flex items-center gap-1.5 rounded-[4px] bg-gradient-to-b from-[#FF5261] to-[#E13242] px-4 py-1.5 text-xs font-semibold text-white shadow-xs hover:brightness-105"
               >
                 <ShieldCheck class="h-3.5 w-3.5" />
@@ -370,7 +316,7 @@
             {:else}
               <button
                 type="button"
-                disabled={!updateState || updateState.busy || !updateState.available}
+                disabled={!updateState || busyOrSubmitting || !updateState.available}
                 onclick={startDownload}
                 class="flex items-center gap-1.5 rounded-[4px] bg-gradient-to-b from-[#FF5261] to-[#E13242] px-4 py-1.5 text-xs font-semibold text-white shadow-xs hover:brightness-105 disabled:opacity-45"
               >
