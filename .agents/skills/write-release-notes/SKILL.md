@@ -1,6 +1,6 @@
 ---
 name: write-release-notes
-description: 为 ValorantToxicTamer 撰写、精简或审核 GitHub Release notes。发布流程生成正文时使用；正文以简短的版本评价标题开头，按需加一句小一级的粗体导语，随后说明本次修改及安装包与免安装版的区别，不另列完整版本、来源分支、源码提交或验证说明。仅撰写或修改本 skill 不触发升版、打包或发布。
+description: 为 ValorantToxicTamer 撰写、精简或审核 GitHub Release notes。发布流程生成正文时使用；正文以简短的版本评价标题开头，按需加一句小一级的粗体导语，随后说明本次修改及安装包下载说明，不另列完整版本、来源分支、源码提交或验证说明。仅撰写或修改本 skill 不触发升版、打包或发布。
 ---
 
 # 撰写 Release notes
@@ -17,11 +17,9 @@ description: 为 ValorantToxicTamer 撰写、精简或审核 GitHub Release note
 
 ## 下载文件说明
 
-- 正式版与 Beta 的 Release notes 均须简短说明安装包与免安装版的区别，放在修改内容之后。
-- `ValorantToxicTamer-Setup-v<完整版本号>.exe`：安装包，运行后进入安装向导，可选择安装位置，并支持卸载。
-- `ValorantToxicTamer.exe`：免安装版，下载后可直接运行；移动时应同时移动同目录的 `data` 文件夹。
-- 提醒免安装版用户：使用应用内自动更新也会进入安装流程，完成后按安装版管理。
-- 根据本次实际附件填写安装包名称；历史 Release 缺少某种附件时，不引导用户下载不存在的文件。核对该版本的更新行为，仅在其支持上述安装包更新流程时使用对应提醒。
+- 正式版与 Beta 的 Release notes 均须简短说明安装包附件，放在修改内容之后，不再提供免安装版说明。
+- `ValorantToxicTamer-Setup-v<完整版本号>.exe`：安装包，运行后进入安装向导，可选择安装位置，升级时保留个人数据，并支持卸载。
+- 根据本次实际附件填写安装包名称；历史 Release 缺少某种附件时，不引导用户下载不存在的文件。
 
 ## 输出形式
 
@@ -50,8 +48,7 @@ description: 为 ValorantToxicTamer 撰写、精简或审核 GitHub Release note
 
 ### 下载说明
 
-- `ValorantToxicTamer-Setup-v<完整版本号>.exe`：安装包，可选择安装位置，支持卸载。
-- `ValorantToxicTamer.exe`：免安装版，直接运行即可；移动时请一并移动同目录的 `data` 文件夹。使用应用内自动更新后会转为安装版。
+- `ValorantToxicTamer-Setup-v<完整版本号>.exe`：安装包，可选择安装位置，升级时保留个人数据，支持卸载。
 ```
 
 交付前确认正文首行是简短的二级标题，如有导语则紧随标题且为单句三级标题。核对标题、导语及改动描述与实际改动一致、下载说明与实际附件及更新行为一致，确认没有遗留附件名占位符，且正文没有另列版本、分支、提交或验证字段。只请求文案时直接交付正文；发布任务中将该正文交给现有发布流程，不因加载本技能自行创建或修改远端 Release。

@@ -9,7 +9,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = ROOT / ".tools/InnoSetup6/ISCC.exe"
-EXE = ROOT / "dist/ValorantToxicTamer.exe"
+EXE = ROOT / "target/release/ValorantToxicTamer.exe"
 TEST_GUID = "9F8E42B9-71FF-473F-B92B-F8851AEAA32D"
 QUIET = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOICONS"]
 
@@ -29,14 +29,15 @@ def snapshot(directory):
     return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in directory.iterdir()}
 
 
-def check(version):
+def check(version, exe_path=None):
+    exe_source = Path(exe_path) if exe_path else EXE
     with tempfile.TemporaryDirectory(prefix="VTT 安装测试 ") as tmp:
         stage = Path(tmp)
         run(
             COMPILER,
             "/Q",
             f"/DAppVersion={version}",
-            f"/DAppExe={EXE}",
+            f"/DAppExe={exe_source}",
             "/DTestBuild",
             f"/DAppGuid={TEST_GUID}",
             f"/O{stage}",
@@ -49,7 +50,7 @@ def check(version):
         base = target / "data"
         exe = target / "ValorantToxicTamer.exe"
         run(setup, *args)
-        assert exe.read_bytes() == EXE.read_bytes()
+        assert exe.read_bytes() == exe_source.read_bytes()
         assert (target / ".vtt-install").read_text(encoding="ascii") == TEST_GUID
         assert not base.exists()
 
@@ -88,7 +89,7 @@ def check(version):
         lock.unlink()
         run(setup, *args)
         assert before == snapshot(base)
-        assert exe.read_bytes() == EXE.read_bytes()
+        assert exe.read_bytes() == exe_source.read_bytes()
 
         run(target / "unins000.exe", *QUIET, "/KEEPDATA=1")
         deadline = time.monotonic() + 10
@@ -103,4 +104,4 @@ def check(version):
 
 
 if __name__ == "__main__":
-    check(sys.argv[1])
+    check(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
