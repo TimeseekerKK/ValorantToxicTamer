@@ -147,6 +147,32 @@ class PublishUpdateManifestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 manifest.publish(payload)
 
+    def test_verify_release_assets_requires_only_installer(self):
+        release = make_release("v3.2.2")
+        checked = []
+
+        def ok_inspect(tag, asset):
+            checked.append((tag, asset["name"]))
+            return (1024, "sha256:" + ("b" * 64), b"MZ")
+
+        manifest.verify_release_assets(release, ok_inspect)
+        self.assertEqual(checked, [("v3.2.2", "ValorantToxicTamer-Setup-v3.2.2.exe")])
+
+        missing = make_release("v3.2.2")
+        missing["assets"] = []
+        with self.assertRaises(ValueError):
+            manifest.verify_release_assets(missing, ok_inspect)
+
+        with self.assertRaises(ValueError):
+            manifest.verify_release_assets(
+                release, lambda _tag, _asset: (1024, "sha256:" + ("b" * 64), b"XX")
+            )
+
+        with self.assertRaises(ValueError):
+            manifest.verify_release_assets(
+                release, lambda _tag, _asset: (1024, "sha256:" + ("c" * 64), b"MZ")
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

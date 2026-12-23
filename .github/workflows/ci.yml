@@ -42,10 +42,7 @@ jobs:
         run: .\scripts\build.ps1 -Check
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-exe-${{ github.sha }}
-          path: |
-            dist/ValorantToxicTamer.exe
-            dist/ValorantToxicTamer-v*.exe
-            dist/ValorantToxicTamer-Setup-v*.exe
+          name: windows-installer-${{ github.sha }}
+          path: dist/ValorantToxicTamer-Setup-v*.exe
           if-no-files-found: error
           retention-days: 7

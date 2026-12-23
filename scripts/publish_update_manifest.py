@@ -152,32 +152,32 @@ def run(args, **kwargs):
 
 
 def verify_release_assets(release, inspect_asset):
-    """Verify both deliverables before allowing the release into the feed."""
+    """Verify the installer deliverable before allowing the release into the feed."""
     tag = release.get("tag_name")
     if release.get("draft") or not isinstance(tag, str) or not VERSION_RE.fullmatch(tag):
         raise ValueError("只能核验已发布的正式版或 Beta。")
     if release.get("prerelease") != (version_tuple(tag)[3] == 0):
         raise ValueError("Release 渠道标记与版本号不符。")
-    for name in (f"ValorantToxicTamer-Setup-{tag}.exe", "ValorantToxicTamer.exe"):
-        assets = [
-            asset
-            for asset in release.get("assets", [])
-            if asset.get("name") == name and asset.get("state") == "uploaded"
-        ]
-        if len(assets) != 1:
-            raise ValueError(f"Release 缺少唯一的已上传附件：{name}")
-        asset = assets[0]
-        size, digest, magic = inspect_asset(tag, asset)
-        expected = asset.get("digest")
-        if (
-            type(size) is not int
-            or size <= 0
-            or size != asset.get("size")
-            or magic != b"MZ"
-            or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
-            or (expected is not None and (not isinstance(expected, str) or expected.lower() != digest))
-        ):
-            raise ValueError(f"Release 附件大小、类型或 SHA-256 校验失败：{name}")
+    name = f"ValorantToxicTamer-Setup-{tag}.exe"
+    assets = [
+        asset
+        for asset in release.get("assets", [])
+        if asset.get("name") == name and asset.get("state") == "uploaded"
+    ]
+    if len(assets) != 1:
+        raise ValueError(f"Release 缺少唯一的已上传附件：{name}")
+    asset = assets[0]
+    size, digest, magic = inspect_asset(tag, asset)
+    expected = asset.get("digest")
+    if (
+        type(size) is not int
+        or size <= 0
+        or size != asset.get("size")
+        or magic != b"MZ"
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+        or (expected is not None and (not isinstance(expected, str) or expected.lower() != digest))
+    ):
+        raise ValueError(f"Release 附件大小、类型或 SHA-256 校验失败：{name}")
 
 
 def wait_for_manifest(payload, *, timeout=300):
@@ -245,7 +245,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/updates/updates.json")
     parser.add_argument("--publish", action="store_true", help="Push the generated feed to gh-pages without changing the current branch")
-    parser.add_argument("--verify-tag", help="Download and verify both assets of this published release before publishing")
+    parser.add_argument("--verify-tag", help="Download and verify the installer asset of this published release before publishing")
     parser.add_argument("--wait", action="store_true", help="Request a Pages build and verify the public feed after --publish")
     args = parser.parse_args()
     if args.wait and not args.publish:
