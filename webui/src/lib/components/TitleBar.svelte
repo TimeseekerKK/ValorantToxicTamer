@@ -109,12 +109,11 @@
     {/if}
 
     <div class="ml-1 inline-flex h-[22px] items-center gap-1.5 rounded-full border px-2.5 text-[11px] leading-none font-medium {statusMeta.pill}">
-      <span class="relative flex h-1.5 w-1.5 shrink-0">
-        {#if statusMeta.pulse}
-          <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-ready opacity-75"></span>
-        {/if}
-        <span class="relative inline-flex h-1.5 w-1.5 rounded-full {statusMeta.dot}"></span>
-      </span>
+      <span
+        class="inline-flex h-1.5 w-1.5 shrink-0 rounded-full {statusMeta.dot} {statusMeta.pulse
+          ? 'shadow-[0_0_0_2.5px_rgba(16,185,129,0.22)]'
+          : ''}"
+      ></span>
       <span class="titlebar-trim-text">{statusMeta.text}</span>
     </div>
   </div>
