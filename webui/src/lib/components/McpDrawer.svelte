@@ -3,6 +3,7 @@
   import { X, RefreshCw, Copy, Check, KeyRound } from 'lucide-svelte';
   import type { McpState } from '../types';
   import { rpc } from '../bridge';
+  import { focusTrap } from '../focus_trap';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
   interface Props {
@@ -109,6 +110,7 @@
 
   async function switchTab(nextTab: 'history' | 'json' | 'toml') {
     tab = nextTab;
+    copied = false;
     error = '';
     if (nextTab === 'history') {
       await load();
@@ -146,13 +148,18 @@
       if (e.target === e.currentTarget) onClose();
     }}
     onkeydown={(e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busy) {
+        e.stopPropagation();
+        onClose();
+      }
     }}
   >
     <div
+      use:focusTrap
       transition:fly={{ x: 32, duration: 180 }}
       role="dialog"
       aria-modal="true"
+      aria-label="本机 MCP 服务与权限"
       class="flex h-full w-[520px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
@@ -216,6 +223,23 @@
               </div>
               {#if locked}
                 <span class="text-[10.5px] text-muted">停用后可修改权限</span>
+              {:else}
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onclick={() => (grants = grants.map((_, i) => i < 2))}
+                    class="rounded-[3px] border border-hairline-strong bg-paper px-2 py-0.5 text-[10.5px] text-ink-soft transition-colors hover:bg-surface-hover hover:text-ink"
+                  >
+                    仅只读
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => (grants = grants.map(() => false))}
+                    class="rounded-[3px] border border-hairline-strong bg-paper px-2 py-0.5 text-[10.5px] text-ink-soft transition-colors hover:bg-surface-hover hover:text-ink"
+                  >
+                    清空勾选
+                  </button>
+                </div>
               {/if}
             </div>
 
@@ -374,7 +398,7 @@
 
             <pre
               data-selectable="true"
-              class="editorial-scroll flex-1 overflow-auto bg-[#141D28] p-3.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-slate-200 select-text"
+              class="editorial-scroll flex-1 overflow-auto bg-code-bg p-3.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-code-ink select-text"
             >{tab === 'history' ? (mcp.history || '暂无调用记录。') : configText}</pre>
 
             <div class="border-t border-hairline bg-paper/60 px-3 py-1.5 text-[10.5px] text-muted">

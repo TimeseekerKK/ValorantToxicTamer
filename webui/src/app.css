@@ -7,7 +7,7 @@
   --color-surface-hover: #EFECE5;
   --color-ink: #111822;
   --color-ink-soft: #2D3947;
-  --color-muted: #64707D;
+  --color-muted: #4E5A66;
   --color-hairline: rgba(17, 24, 34, 0.09);
   --color-hairline-strong: rgba(17, 24, 34, 0.18);
   --color-rule: #18222D;
@@ -16,8 +16,45 @@
   --color-ready: #10B981;
   --color-ready-ink: #047857;
   --color-amber: #D97706;
+  --color-status-rail: #DFDAD0;
+  --color-code-bg: #141D28;
+  --color-code-ink: #E2E8F0;
+  --color-wheel-disabled: #ECE8E0;
+  --color-wheel-surface: #FFFFFF;
+  --color-wheel-hub: #F3F0EA;
+  --color-wheel-hub-active: #FFFFFF;
+  --color-wheel-disabled-text: #8C96A2;
+  --color-wheel-disabled-sub: #A5AEB8;
   --font-sans: "Microsoft YaHei UI", "Segoe UI Variable", system-ui, -apple-system, sans-serif;
   --font-display: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Microsoft YaHei UI", sans-serif;
+}
+
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+  --color-canvas: #11161D;
+  --color-paper: #171E27;
+  --color-surface: #1F2834;
+  --color-surface-hover: #283444;
+  --color-ink: #EDF2F7;
+  --color-ink-soft: #C4CFD9;
+  --color-muted: #93A1B0;
+  --color-hairline: rgba(237, 242, 247, 0.09);
+  --color-hairline-strong: rgba(237, 242, 247, 0.18);
+  --color-ready-ink: #34D399;
+  --color-amber: #F59E0B;
+  --color-status-rail: #0D1218;
+  --color-code-bg: #0D131A;
+  --color-code-ink: #E2E8F0;
+  --color-wheel-disabled: #232C38;
+  --color-wheel-surface: #1F2834;
+  --color-wheel-hub: #1A222D;
+  --color-wheel-hub-active: #25303F;
+  --color-wheel-disabled-text: #657384;
+  --color-wheel-disabled-sub: #536070;
 }
 
 @layer base {
@@ -47,6 +84,11 @@
     box-shadow: 0 1px 2px rgba(17, 24, 34, 0.04), 0 4px 14px rgba(17, 24, 34, 0.03);
   }
 
+  html.dark .card-elevated {
+    border-color: rgba(237, 242, 247, 0.10);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.22);
+  }
+
   .keycap {
     display: inline-flex;
     align-items: center;
@@ -59,6 +101,12 @@
     font-size: 10.5px;
     font-weight: 600;
     line-height: 1.35;
+    color: var(--color-ink);
+  }
+
+  html.dark .keycap {
+    border-color: rgba(237, 242, 247, 0.22);
+    background: linear-gradient(180deg, #273242 0%, #1C2531 100%);
     color: var(--color-ink);
   }
 
@@ -83,6 +131,14 @@
 
 .editorial-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(17, 24, 34, 0.32);
+}
+
+html.dark .editorial-scroll::-webkit-scrollbar-thumb {
+  background: rgba(237, 242, 247, 0.18);
+}
+
+html.dark .editorial-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(237, 242, 247, 0.32);
 }
 
 @media (prefers-reduced-motion: reduce) {

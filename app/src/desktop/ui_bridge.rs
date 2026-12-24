@@ -677,6 +677,8 @@ pub(super) fn build_snapshot(app: &Desktop) -> Value {
         })
         .collect();
     let clear_count = session.count(&view.filter);
+    let next = next_row(session);
+    let next_filtered_index = next.and_then(|r| view.rows.iter().position(|&row| row == r));
     let clear_label = if view.filter == ALL {
         "全部消息".to_string()
     } else {
@@ -702,7 +704,8 @@ pub(super) fn build_snapshot(app: &Desktop) -> Value {
         "mode_label": view.mode_label(),
         "progress_label": view.progress_label(),
         "selected_categories": session.selected(),
-        "next_row": next_row(session),
+        "next_row": next,
+        "next_filtered_index": next_filtered_index,
         "clear_label": clear_label,
         "clear_count": clear_count,
         "categories": categories,
@@ -748,6 +751,41 @@ pub(super) fn query_page_data(
         "next_row": next_row(&view.session),
         "offset": start,
         "items": items,
+    })
+}
+
+pub(super) fn query_scope_rows_data(
+    view: &mut View,
+    filter: Option<&str>,
+    query: Option<&str>,
+    start: Option<usize>,
+    end: Option<usize>,
+) -> Value {
+    let next_filter = filter.unwrap_or(&view.filter).to_owned();
+    let next_query = query.unwrap_or(&view.query).to_owned();
+    view.set_filter_and_query(next_filter, next_query);
+    let total = view.rows.len();
+    let lo = start.unwrap_or(0).min(total);
+    let hi = end.unwrap_or(total).min(total).max(lo);
+    let slice = &view.rows[lo..hi];
+    let lib = view.session.library();
+    let preview: Vec<Value> = slice
+        .iter()
+        .take(5)
+        .filter_map(|&row| {
+            let msg = lib.messages.get(row)?;
+            Some(json!({
+                "row": row,
+                "text": msg.text,
+                "category": msg.category,
+                "category_name": lib.category_name(&msg.category).unwrap_or("未分类"),
+            }))
+        })
+        .collect();
+    json!({
+        "revision": view.session.revision(),
+        "rows": slice,
+        "preview": preview,
     })
 }
 
@@ -923,6 +961,25 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
             let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(80) as usize;
             ok(query_page_data(&mut app.view, filter, query, offset, limit))
+        }
+        "query_scope_rows" => {
+            let filter = params.get("filter").and_then(Value::as_str);
+            let query = params.get("query").and_then(Value::as_str);
+            let start = params
+                .get("start")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            let end = params
+                .get("end")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            ok(query_scope_rows_data(
+                &mut app.view,
+                filter,
+                query,
+                start,
+                end,
+            ))
         }
         "wheel_preview" => {
             let ids: Vec<String> = params
@@ -1712,6 +1769,21 @@ mod tests {
     }
 
     #[test]
+    fn query_scope_rows_returns_full_range_subrange_and_clamps() {
+        let lib = samples(25);
+        let mut view = model(lib).unwrap();
+        let all = query_scope_rows_data(&mut view, Some("team"), Some(""), None, None);
+        assert_eq!(all["rows"].as_array().unwrap().len(), 7);
+        assert_eq!(all["preview"].as_array().unwrap().len(), 5);
+        let sub = query_scope_rows_data(&mut view, Some("team"), Some(""), Some(2), Some(4));
+        assert_eq!(sub["rows"].as_array().unwrap().len(), 2);
+        let clamped = query_scope_rows_data(&mut view, Some("team"), Some(""), Some(5), Some(99));
+        assert_eq!(clamped["rows"].as_array().unwrap().len(), 2);
+        let inverted = query_scope_rows_data(&mut view, Some("team"), Some(""), Some(6), Some(1));
+        assert!(inverted["rows"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
     fn wheel_presets_and_grants_validation() {
         let cleaned =
             validate_wheel_presets(&["".into(), "team".into(), "  ".into(), "info".into()])
@@ -1754,6 +1826,7 @@ mod tests {
         assert!(blocks_when_modal("open_native"));
         assert!(!blocks_when_modal("get_snapshot"));
         assert!(!blocks_when_modal("query_page"));
+        assert!(!blocks_when_modal("query_scope_rows"));
         assert!(!blocks_when_modal("set_view_scope"));
         assert!(!blocks_when_modal("get_settings"));
     }

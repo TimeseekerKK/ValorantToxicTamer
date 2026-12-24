@@ -2,6 +2,8 @@
   import { fade, fly } from 'svelte/transition';
   import { X, Trash2 } from 'lucide-svelte';
   import type { CategoryInfo, PreviewItem } from '../types';
+  import { focusTrap } from '../focus_trap';
+  import { isImeEvent, sanitizeSingleLineMessage } from '../list_logic';
 
   interface Props {
     open: boolean;
@@ -20,7 +22,7 @@
   let error = $state('');
   let saving = $state(false);
   let composing = $state(false);
-  let inputEl = $state<HTMLInputElement | null>(null);
+  let inputEl = $state<HTMLTextAreaElement | null>(null);
 
   $effect(() => {
     if (open) {
@@ -36,19 +38,23 @@
     }
   });
 
-  async function submit(e?: Event) {
-    e?.preventDefault();
+  async function saveInternal(keepOpen: boolean) {
     if (composing || saving) return;
-    const trimmed = text.trim();
-    if (!trimmed) {
+    const cleaned = sanitizeSingleLineMessage(text);
+    if (!cleaned) {
       error = '请输入非空消息内容';
       return;
     }
     saving = true;
     error = '';
     try {
-      await onSave(trimmed, category, editing?.row);
-      onClose();
+      await onSave(cleaned, category, editing?.row);
+      if (keepOpen && !editing) {
+        text = '';
+        requestAnimationFrame(() => inputEl?.focus());
+      } else {
+        onClose();
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -56,12 +62,46 @@
     }
   }
 
+  function submit(e?: Event) {
+    e?.preventDefault();
+    void saveInternal(false);
+  }
+
+  function handlePaste(e: ClipboardEvent) {
+    const pasted = e.clipboardData?.getData('text');
+    if (!pasted || !/[\r\n]/.test(pasted)) return;
+    e.preventDefault();
+    const cleaned = pasted.replace(/[\r\n]+/g, ' ');
+    const el = inputEl;
+    if (!el) {
+      text = `${text}${cleaned}`;
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    text = `${text.slice(0, start)}${cleaned}${text.slice(end)}`;
+    requestAnimationFrame(() => {
+      const pos = start + cleaned.length;
+      el.setSelectionRange(pos, pos);
+    });
+  }
+
+  function handleTextareaKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Enter' && !e.shiftKey && !isImeEvent(e, composing)) {
+      e.preventDefault();
+      void saveInternal(false);
+    }
+  }
+
   function onKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && !composing) {
+    if (e.key === 'Escape') {
       e.stopPropagation();
+      if (isImeEvent(e, composing)) return;
       onClose();
     }
   }
+
+  let charCount = $derived(text.trim().length);
 </script>
 
 {#if open}
@@ -70,20 +110,22 @@
     transition:fade={{ duration: 150 }}
     class="fixed inset-0 z-40 flex justify-end bg-ink/35"
     onclick={(e) => {
-      if (e.target === e.currentTarget) onClose();
+      if (e.target === e.currentTarget && !saving) onClose();
     }}
     onkeydown={onKeyDown}
   >
     <div
+      use:focusTrap
       transition:fly={{ x: 32, duration: 180 }}
       role="dialog"
       aria-modal="true"
+      aria-label={editing ? '编辑消息' : '新增消息'}
       class="flex h-full w-[420px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
         <div>
           <h2 class="text-sm font-bold text-ink">{editing ? '编辑消息' : '新增消息'}</h2>
-          <p class="mt-0.5 text-[11px] text-muted">单行文本，保存后自动同步到本地消息库</p>
+          <p class="mt-0.5 text-[11px] text-muted">单行文本（自动换行展示，回车保存），保存后自动同步</p>
         </div>
         <button
           type="button"
@@ -96,18 +138,25 @@
       </div>
 
       <form onsubmit={submit} class="flex flex-1 flex-col gap-4 p-5">
-        <div class="card-elevated rounded-[6px] p-4 space-y-4">
+        <div class="card-elevated space-y-4 rounded-[6px] p-4">
           <div>
-            <label for="msg-text" class="mb-1.5 block text-xs font-semibold text-ink">消息内容</label>
-            <input
+            <div class="mb-1.5 flex items-center justify-between">
+              <label for="msg-text" class="text-xs font-semibold text-ink">消息内容</label>
+              <span class="tabular font-mono text-[10.5px] text-muted">{charCount} 字</span>
+            </div>
+            <textarea
               id="msg-text"
+              data-autofocus
+              rows="3"
               bind:this={inputEl}
               bind:value={text}
+              onpaste={handlePaste}
+              onkeydown={handleTextareaKeyDown}
               oncompositionstart={() => (composing = true)}
               oncompositionend={() => (composing = false)}
               placeholder="输入要在游戏内发送的消息…"
-              class="w-full rounded-[4px] border border-hairline-strong bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/60 focus:border-ink/70 focus:outline-none"
-            />
+              class="editorial-scroll w-full resize-none rounded-[4px] border border-hairline-strong bg-surface px-3 py-2 text-sm leading-relaxed text-ink placeholder:text-muted/60 focus:border-ink/70 focus:outline-none"
+            ></textarea>
           </div>
 
           <div>
@@ -145,7 +194,14 @@
               <span>删除消息</span>
             </button>
           {:else}
-            <span></span>
+            <button
+              type="button"
+              disabled={saving}
+              onclick={() => void saveInternal(true)}
+              class="rounded-[4px] border border-hairline-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-hover disabled:opacity-50"
+            >
+              保存并继续
+            </button>
           {/if}
 
           <div class="flex items-center gap-2">

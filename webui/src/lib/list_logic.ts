@@ -47,3 +47,44 @@ export function shouldIgnoreListShortcut(
   const tag = target.tagName?.toUpperCase();
   return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON';
 }
+
+export function splitHighlightParts(
+  text: string,
+  query: string,
+): Array<{ text: string; match: boolean }> {
+  const needle = query.trim();
+  if (!needle || !text) {
+    return [{ text, match: false }];
+  }
+  const lowerText = text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  if (lowerText.length !== text.length || lowerNeedle.length !== needle.length) {
+    return [{ text, match: false }];
+  }
+  const parts: Array<{ text: string; match: boolean }> = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const idx = lowerText.indexOf(lowerNeedle, cursor);
+    if (idx < 0) {
+      parts.push({ text: text.slice(cursor), match: false });
+      break;
+    }
+    if (idx > cursor) {
+      parts.push({ text: text.slice(cursor, idx), match: false });
+    }
+    parts.push({ text: text.slice(idx, idx + needle.length), match: true });
+    cursor = idx + needle.length;
+  }
+  return parts.length > 0 ? parts : [{ text, match: false }];
+}
+
+export function sanitizeSingleLineMessage(raw: string): string {
+  return raw.replace(/[\r\n]+/g, ' ').trim();
+}
+
+export function isImeEvent(
+  e: { isComposing?: boolean; keyCode?: number },
+  composing = false,
+): boolean {
+  return Boolean(composing || e.isComposing || e.keyCode === 229);
+}

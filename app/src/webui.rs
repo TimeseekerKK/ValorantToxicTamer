@@ -88,16 +88,29 @@ fn webview_data_dir() -> PathBuf {
         .join("webview2")
 }
 
-fn apply_windows_chrome(hwnd_raw: isize) {
+fn set_immersive_dark_mode(hwnd_raw: isize, dark: bool) {
     let hwnd = HWND(hwnd_raw as _);
+    let value: i32 = i32::from(dark);
     unsafe {
-        let dark: i32 = 0;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&raw const dark).cast(),
+            (&raw const value).cast(),
             size_of::<i32>() as u32,
         );
+    }
+}
+
+fn emit_window_state(webview: &wry::WebView, maximized: bool) {
+    let _ = webview.evaluate_script(&format!(
+        "window.__vttBridge&&window.__vttBridge.onEvent({{\"event\":\"window_state\",\"maximized\":{maximized}}});"
+    ));
+}
+
+fn apply_windows_chrome(hwnd_raw: isize) {
+    set_immersive_dark_mode(hwnd_raw, false);
+    let hwnd = HWND(hwnd_raw as _);
+    unsafe {
         let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -278,10 +291,20 @@ pub fn run() -> Result<()> {
     let mut bridge_ready = false;
     let mut trim_scheduled = false;
     let mut pending_focus_search = initial_focus_search;
+    let mut last_maximized = window.is_maximized();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                if bridge_ready && window.is_maximized() != last_maximized {
+                    last_maximized = window.is_maximized();
+                    emit_window_state(&webview, last_maximized);
+                }
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -354,6 +377,7 @@ pub fn run() -> Result<()> {
                     match cmd {
                         "ready" => {
                             bridge_ready = true;
+                            emit_window_state(&webview, last_maximized);
                             if !revealed {
                                 revealed = true;
                                 window.set_visible(true);
@@ -387,7 +411,17 @@ pub fn run() -> Result<()> {
                             window.set_minimized(true);
                             let _ = webview.set_memory_usage_level(MemoryUsageLevel::Low);
                         }
-                        "toggle_maximize" => window.set_maximized(!window.is_maximized()),
+                        "toggle_maximize" => {
+                            window.set_maximized(!window.is_maximized());
+                            last_maximized = window.is_maximized();
+                            if bridge_ready {
+                                emit_window_state(&webview, last_maximized);
+                            }
+                        }
+                        "set_theme" => {
+                            let dark = val.get("dark").and_then(Value::as_bool).unwrap_or(false);
+                            set_immersive_dark_mode(window.hwnd(), dark);
+                        }
                         "close" => *control_flow = ControlFlow::Exit,
                         _ => (),
                     }

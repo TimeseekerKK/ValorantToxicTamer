@@ -41,6 +41,7 @@ export interface Snapshot {
   progress_label: string;
   selected_categories: string[];
   next_row: number | null;
+  next_filtered_index: number | null;
   clear_label: string;
   clear_count: number;
   categories: CategoryInfo[];
@@ -124,8 +125,20 @@ export interface PageResult {
   items: PreviewItem[];
 }
 
+export interface ScopeRowsResult {
+  revision: number;
+  rows: number[];
+  preview: PreviewItem[];
+}
+
+export interface DeleteTarget {
+  rows: number[];
+  preview: PreviewItem[];
+}
+
 export interface DaemonEvent {
-  event: 'state_changed' | 'focus_search' | 'focus' | 'open_panel' | 'shutdown';
+  event: 'state_changed' | 'focus_search' | 'focus' | 'open_panel' | 'window_state' | 'shutdown';
   search?: boolean;
   panel?: string;
+  maximized?: boolean;
 }

@@ -1,21 +1,34 @@
 <script lang="ts">
   import { fade, fly } from 'svelte/transition';
-  import { X, FolderOpen, Copy, Check, FileText, Cpu, RefreshCw } from 'lucide-svelte';
+  import { X, FolderOpen, Copy, Check, FileText, Cpu, RefreshCw, AlertTriangle } from 'lucide-svelte';
   import type { SettingsState } from '../types';
   import { rpc } from '../bridge';
   import { parseCooldown } from '../list_logic';
+  import { focusTrap } from '../focus_trap';
+  import type { ThemeMode } from '../theme';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
   interface Props {
     open: boolean;
     version: string;
+    themeMode: ThemeMode;
+    onThemeChange: (mode: ThemeMode) => void;
     onClose: () => void;
     onSaved: () => Promise<void>;
     onOpenMcp: () => void;
     onOpenUpdate: () => void;
   }
 
-  let { open, version, onClose, onSaved, onOpenMcp, onOpenUpdate }: Props = $props();
+  let {
+    open,
+    version,
+    themeMode,
+    onThemeChange,
+    onClose,
+    onSaved,
+    onOpenMcp,
+    onOpenUpdate,
+  }: Props = $props();
 
   const HOTKEYS = Array.from({ length: 11 }, (_, i) => `F${i + 1}`);
   const FONT_SIZES = Array.from({ length: 8 }, (_, i) => i + 9);
@@ -34,6 +47,9 @@
   let autoEnableHotkeys = $state(false);
   let hotkeysEnabled = $state(false);
   let dataDir = $state('');
+  let logsFailed = $state(false);
+
+  let hotkeyConflict = $derived(teamHotkey === allHotkey);
 
   $effect(() => {
     if (open) {
@@ -56,6 +72,7 @@
       autoEnableHotkeys = s.auto_enable_hotkeys;
       hotkeysEnabled = s.hotkeys_enabled;
       dataDir = s.data_dir;
+      logsFailed = s.logs_failed;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -66,6 +83,10 @@
   async function submit(e: Event) {
     e.preventDefault();
     if (saving || loading) return;
+    if (hotkeyConflict) {
+      error = '队伍快捷键和全体快捷键不能相同';
+      return;
+    }
     const cd = parseCooldown(cooldown);
     if (!Number.isFinite(cd) || cd < 0.2 || cd > 2.0) {
       error = '冷却时间应为 0.2 至 2 之间的数字';
@@ -120,16 +141,21 @@
     transition:fade={{ duration: 150 }}
     class="fixed inset-0 z-40 flex justify-end bg-ink/35"
     onclick={(e) => {
-      if (e.target === e.currentTarget) onClose();
+      if (e.target === e.currentTarget && !saving) onClose();
     }}
     onkeydown={(e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !saving) {
+        e.stopPropagation();
+        onClose();
+      }
     }}
   >
     <div
+      use:focusTrap
       transition:fly={{ x: 32, duration: 180 }}
       role="dialog"
       aria-modal="true"
+      aria-label="快捷键与软件设置"
       class="flex h-full w-[460px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
@@ -152,8 +178,8 @@
           <div class="py-12 text-center text-xs text-muted">正在读取设置…</div>
         {:else}
           <!-- Card 1: Hotkeys & Typography -->
-          <div class="card-elevated rounded-[6px] p-4">
-            <div class="mb-3 flex items-center gap-2">
+          <div class="card-elevated space-y-3 rounded-[6px] p-4">
+            <div class="flex items-center gap-2">
               <span class="h-3 w-[2.5px] rounded-full bg-valorant"></span>
               <span class="text-[11px] font-bold tracking-wider text-ink-soft">快捷键与外观</span>
             </div>
@@ -164,7 +190,7 @@
                 <select
                   id="set-team"
                   bind:value={teamHotkey}
-                  class="w-full rounded-[4px] border border-hairline-strong bg-surface px-2.5 py-1.5 font-mono text-xs text-ink focus:border-ink/70 focus:outline-none"
+                  class="w-full rounded-[4px] border bg-surface px-2.5 py-1.5 font-mono text-xs text-ink focus:border-ink/70 focus:outline-none {hotkeyConflict ? 'border-valorant' : 'border-hairline-strong'}"
                 >
                   {#each HOTKEYS as k}
                     <option value={k}>{k}</option>
@@ -177,7 +203,7 @@
                 <select
                   id="set-all"
                   bind:value={allHotkey}
-                  class="w-full rounded-[4px] border border-hairline-strong bg-surface px-2.5 py-1.5 font-mono text-xs text-ink focus:border-ink/70 focus:outline-none"
+                  class="w-full rounded-[4px] border bg-surface px-2.5 py-1.5 font-mono text-xs text-ink focus:border-ink/70 focus:outline-none {hotkeyConflict ? 'border-valorant' : 'border-hairline-strong'}"
                 >
                   {#each HOTKEYS as k}
                     <option value={k}>{k}</option>
@@ -209,6 +235,40 @@
                     <option value={fs}>{fs} px</option>
                   {/each}
                 </select>
+              </div>
+            </div>
+
+            {#if hotkeyConflict}
+              <div class="rounded-[4px] border border-valorant/40 bg-valorant/10 px-3 py-1.5 text-[11px] font-medium text-valorant">
+                队伍快捷键和全体快捷键不能相同，请重新选择。
+              </div>
+            {/if}
+
+            <div class="rounded-[4px] border border-hairline bg-paper/75 px-3 py-2">
+              <div class="mb-0.5 text-[10px] font-medium text-muted">字号预览（{fontSize} px）</div>
+              <p class="truncate text-ink" style="font-size: {fontSize}px;">
+                打得好兄弟，下把继续稳住，我们节奏很好！
+              </p>
+            </div>
+
+            <div class="flex items-center justify-between border-t border-hairline pt-2.5">
+              <span class="text-xs font-medium text-ink-soft">外观主题</span>
+              <div class="inline-flex rounded-[4px] border border-hairline-strong bg-paper p-0.5 text-[11px]">
+                {#each [
+                  ['light', '浅色'],
+                  ['dark', '深色'],
+                  ['system', '跟随系统'],
+                ] as [mode, label]}
+                  <button
+                    type="button"
+                    onclick={() => onThemeChange(mode as ThemeMode)}
+                    class="rounded-[3px] px-2.5 py-1 font-medium transition-colors {themeMode === mode
+                      ? 'bg-ink text-paper'
+                      : 'text-ink-soft hover:text-ink'}"
+                  >
+                    {label}
+                  </button>
+                {/each}
               </div>
             </div>
           </div>
@@ -266,7 +326,7 @@
           </div>
 
           <!-- Card 3: Local Data & Diagnostics -->
-          <div class="card-elevated rounded-[6px] p-4 space-y-2.5">
+          <div class="card-elevated space-y-2.5 rounded-[6px] p-4">
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2">
                 <span class="h-3 w-[2.5px] rounded-full bg-valorant"></span>
@@ -302,6 +362,13 @@
               value={dataDir}
               class="w-full rounded-[4px] border border-hairline bg-paper px-2.5 py-1.5 font-mono text-[11px] text-ink-soft focus:outline-none"
             />
+
+            {#if logsFailed}
+              <div class="flex items-center gap-2 rounded-[4px] border border-amber-600/35 bg-amber-500/12 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                <AlertTriangle class="h-3.5 w-3.5 shrink-0" />
+                <span>诊断日志写入异常，请检查数据目录权限或磁盘空间。</span>
+              </div>
+            {/if}
 
             <div class="flex items-center gap-2 pt-1">
               <button
@@ -370,7 +437,7 @@
           </button>
           <button
             type="submit"
-            disabled={saving || loading}
+            disabled={saving || loading || hotkeyConflict}
             class="rounded-[4px] bg-gradient-to-b from-[#FF5261] to-[#E13242] px-5 py-1.5 text-xs font-semibold text-white shadow-xs transition-all hover:brightness-105 disabled:opacity-50"
           >
             {saving ? '保存中…' : '保存设置'}

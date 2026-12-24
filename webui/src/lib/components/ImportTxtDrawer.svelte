@@ -3,16 +3,18 @@
   import { X, FileUp, Loader2 } from 'lucide-svelte';
   import type { CategoryInfo, ImportPollResult } from '../types';
   import { rpc } from '../bridge';
+  import { focusTrap } from '../focus_trap';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
   interface Props {
     open: boolean;
     categories: CategoryInfo[];
+    onBusyChange?: (busy: boolean) => void;
     onClose: () => void;
     onCommitted: () => Promise<void>;
   }
 
-  let { open, categories, onClose, onCommitted }: Props = $props();
+  let { open, categories, onBusyChange, onClose, onCommitted }: Props = $props();
 
   let picking = $state(false);
   let committing = $state(false);
@@ -29,6 +31,10 @@
       timer = null;
     }
   }
+
+  $effect(() => {
+    onBusyChange?.(committing);
+  });
 
   $effect(() => {
     if (open) {
@@ -140,13 +146,18 @@
       if (e.target === e.currentTarget && !committing) handleClose();
     }}
     onkeydown={(e) => {
-      if (e.key === 'Escape' && !committing) handleClose();
+      if (e.key === 'Escape' && !committing) {
+        e.stopPropagation();
+        handleClose();
+      }
     }}
   >
     <div
+      use:focusTrap
       transition:fly={{ x: 32, duration: 180 }}
       role="dialog"
       aria-modal="true"
+      aria-label="导入 TXT 话术"
       class="flex h-full w-[480px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
