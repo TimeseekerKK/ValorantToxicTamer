@@ -328,7 +328,7 @@
 
 <div class="flex h-full w-full flex-col overflow-hidden border border-hairline-strong bg-canvas text-ink">
   <TitleBar
-    version={snap?.version ?? '3.3.0-beta.2'}
+    version={snap?.version ?? '3.3.0'}
     local={snap?.local ?? false}
     hasTray={snap?.has_tray ?? false}
     enabled={snap?.enabled ?? false}
