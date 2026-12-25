@@ -8,10 +8,10 @@
       "digest": "sha256:605aa10fa7a979a2e7e4e7e4585e3f1e2bb6ce428eeaf1524050dadfa04df93f"
     },
     "beta": {
-      "version": "v3.3.0-beta.1",
-      "url": "https://github.com/TimeseekerKK/ValorantToxicTamer/releases/download/v3.3.0-beta.1/ValorantToxicTamer-Setup-v3.3.0-beta.1.exe",
-      "size": 3311164,
-      "digest": "sha256:b49f76aa2234c98be70af1fdaa024886397442150c19a1692e6201844606b841"
+      "version": "v3.3.0-beta.2",
+      "url": "https://github.com/TimeseekerKK/ValorantToxicTamer/releases/download/v3.3.0-beta.2/ValorantToxicTamer-Setup-v3.3.0-beta.2.exe",
+      "size": 3311389,
+      "digest": "sha256:4e3abc791d6684f33d82764588241b49022f6e958dee06b796a7cf9997bd5a1e"
     }
   }
 }
