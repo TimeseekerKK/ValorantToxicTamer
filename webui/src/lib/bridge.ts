@@ -90,6 +90,7 @@ let mockWheelPresets: WheelPresetsState = {
 
 let mockFilter = 'all';
 let mockQuery = '';
+let mockPaused = false;
 
 let mockMcp: McpState = {
   active: false,
@@ -111,7 +112,7 @@ function buildMockSnapshot(): Snapshot {
     local: true,
     has_tray: true,
     enabled: mockSettings.hotkeys_enabled,
-    paused: false,
+    paused: mockPaused,
     busy: false,
     mcp_active: mockMcp.active,
     keys: `队伍 ${mockSettings.team_hotkey}  /  全体 ${mockSettings.all_hotkey}`,
@@ -347,6 +348,13 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
   }
   if (method === 'update_cancel') {
     return { cancelled: true } as T;
+  }
+  if (method === 'toggle_pause') {
+    mockPaused = !mockPaused;
+    return buildMockSnapshot() as T;
+  }
+  if (method === 'use_all' || method === 'wheel_choose' || method === 'simulate_next') {
+    return buildMockSnapshot() as T;
   }
   return { preview: mockMessages.slice(0, 5) } as T;
 }

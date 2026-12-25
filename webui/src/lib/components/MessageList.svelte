@@ -759,13 +759,13 @@
   {#if markedRows.size > 0 && local}
     <div
       transition:fly={{ y: 10, duration: 160 }}
-      class="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-[5px] border border-valorant/80 bg-[#141D28] px-3 py-1.5 text-white shadow-xl"
+      class="absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-[5px] border border-valorant/80 bg-[#141D28] px-3 py-1.5 text-white shadow-xl"
     >
       <span class="tabular shrink-0 text-xs font-semibold text-white">已选 {markedRows.size} 项</span>
       <span class="shrink-0 text-white/25">|</span>
       <select
         bind:value={batchCategory}
-        class="h-7 max-w-[130px] min-w-0 rounded-[3px] border border-white/20 bg-[#1B2432] px-2 text-xs text-white focus:border-valorant focus:outline-none"
+        class="h-7 min-w-[88px] max-w-[140px] rounded-[3px] border border-white/20 bg-[#1B2432] px-2 text-xs text-white focus:border-valorant focus:outline-none"
       >
         {#each categories as cat}
           <option value={cat.id}>{cat.name}</option>
