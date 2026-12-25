@@ -2,10 +2,10 @@
   "schema": 1,
   "channels": {
     "stable": {
-      "version": "v3.2.2",
-      "url": "https://github.com/TimeseekerKK/ValorantToxicTamer/releases/download/v3.2.2/ValorantToxicTamer-Setup-v3.2.2.exe",
-      "size": 3298974,
-      "digest": "sha256:605aa10fa7a979a2e7e4e7e4585e3f1e2bb6ce428eeaf1524050dadfa04df93f"
+      "version": "v3.3.0",
+      "url": "https://github.com/TimeseekerKK/ValorantToxicTamer/releases/download/v3.3.0/ValorantToxicTamer-Setup-v3.3.0.exe",
+      "size": 3311717,
+      "digest": "sha256:b7132b8918792cb141fe7239dba37d36614efd5e17616ae9032312949d51bbf0"
     },
     "beta": {
       "version": "v3.3.0-beta.2",
