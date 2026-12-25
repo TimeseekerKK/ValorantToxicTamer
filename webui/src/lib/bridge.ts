@@ -3,6 +3,7 @@ import type {
   McpState,
   PageResult,
   PreviewItem,
+  ScopeRowsResult,
   SettingsState,
   Snapshot,
   WheelPresetsState,
@@ -42,8 +43,11 @@ export function onDaemonEvent(cb: (ev: DaemonEvent) => void): () => void {
   return client.onEvent(cb);
 }
 
-export function windowCmd(cmd: 'ready' | 'drag' | 'minimize' | 'toggle_maximize' | 'close') {
-  window.ipc?.postMessage(JSON.stringify({ window: cmd }));
+export function windowCmd(
+  cmd: 'ready' | 'drag' | 'minimize' | 'toggle_maximize' | 'close' | 'set_theme',
+  extra: Record<string, unknown> = {},
+) {
+  window.ipc?.postMessage(JSON.stringify({ window: cmd, ...extra }));
 }
 
 export function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -86,6 +90,7 @@ let mockWheelPresets: WheelPresetsState = {
 
 let mockFilter = 'all';
 let mockQuery = '';
+let mockPaused = false;
 
 let mockMcp: McpState = {
   active: false,
@@ -95,7 +100,7 @@ let mockMcp: McpState = {
   history: '[演示模式] 尚未产生本机 MCP 调用记录。',
 };
 
-const MOCK_VERSION = '3.2.2';
+const MOCK_VERSION = '3.3.0-beta.2';
 const MOCK_FEED = 'https://timeseekerkk.github.io/ValorantToxicTamer/updates.json';
 
 function buildMockSnapshot(): Snapshot {
@@ -107,7 +112,7 @@ function buildMockSnapshot(): Snapshot {
     local: true,
     has_tray: true,
     enabled: mockSettings.hotkeys_enabled,
-    paused: false,
+    paused: mockPaused,
     busy: false,
     mcp_active: mockMcp.active,
     keys: `队伍 ${mockSettings.team_hotkey}  /  全体 ${mockSettings.all_hotkey}`,
@@ -123,6 +128,7 @@ function buildMockSnapshot(): Snapshot {
     progress_label: '第 1 / 6 条',
     selected_categories: [],
     next_row: 0,
+    next_filtered_index: filteredList.findIndex((m) => m.row === 0) >= 0 ? filteredList.findIndex((m) => m.row === 0) : null,
     clear_label: '全部消息',
     clear_count: mockMessages.length,
     categories: [
@@ -174,6 +180,25 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
       items: list,
     };
     return page as T;
+  }
+  if (method === 'query_scope_rows') {
+    const f = (params.filter as string) || mockFilter;
+    const rawQ = (params.query as string) || '';
+    const q = rawQ.trim().toLowerCase();
+    const list = mockMessages.filter(
+      (m) => (f === 'all' || m.category === f) && (!q || m.text.toLowerCase().includes(q)),
+    );
+    const total = list.length;
+    const lo = typeof params.start === 'number' ? Math.max(0, Math.min(total, params.start)) : 0;
+    const hi =
+      typeof params.end === 'number' ? Math.max(lo, Math.min(total, params.end)) : total;
+    const slice = list.slice(lo, hi);
+    const res: ScopeRowsResult = {
+      revision: 1,
+      rows: slice.map((m) => m.row),
+      preview: slice.slice(0, 5),
+    };
+    return res as T;
   }
   if (method === 'get_settings') {
     return { ...mockSettings } as T;
@@ -323,6 +348,13 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
   }
   if (method === 'update_cancel') {
     return { cancelled: true } as T;
+  }
+  if (method === 'toggle_pause') {
+    mockPaused = !mockPaused;
+    return buildMockSnapshot() as T;
+  }
+  if (method === 'use_all' || method === 'wheel_choose' || method === 'simulate_next') {
+    return buildMockSnapshot() as T;
   }
   return { preview: mockMessages.slice(0, 5) } as T;
 }

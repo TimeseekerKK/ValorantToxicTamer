@@ -2,17 +2,23 @@
   import { fade, scale } from 'svelte/transition';
   import { AlertTriangle } from 'lucide-svelte';
   import type { PreviewItem } from '../types';
+  import { focusTrap } from '../focus_trap';
 
   interface Props {
     open: boolean;
     items: PreviewItem[];
     totalCount: number;
+    onBusyChange?: (busy: boolean) => void;
     onCancel: () => void;
     onConfirm: () => Promise<void>;
   }
 
-  let { open, items, totalCount, onCancel, onConfirm }: Props = $props();
+  let { open, items, totalCount, onBusyChange, onCancel, onConfirm }: Props = $props();
   let busy = $state(false);
+
+  $effect(() => {
+    onBusyChange?.(busy);
+  });
 </script>
 
 {#if open}
@@ -24,13 +30,18 @@
       if (e.target === e.currentTarget && !busy) onCancel();
     }}
     onkeydown={(e) => {
-      if (e.key === 'Escape' && !busy) onCancel();
+      if (e.key === 'Escape' && !busy) {
+        e.stopPropagation();
+        onCancel();
+      }
     }}
   >
     <div
+      use:focusTrap
       transition:scale={{ start: 0.96, duration: 150 }}
       role="dialog"
       aria-modal="true"
+      aria-label="确认删除消息"
       class="card-elevated w-[440px] rounded-[6px] bg-paper p-5 shadow-2xl"
     >
       <div class="flex items-start gap-3">

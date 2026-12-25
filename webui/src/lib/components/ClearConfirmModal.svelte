@@ -1,18 +1,24 @@
 <script lang="ts">
   import { fade, scale } from 'svelte/transition';
   import { AlertTriangle } from 'lucide-svelte';
+  import { focusTrap } from '../focus_trap';
 
   interface Props {
     open: boolean;
     clearLabel: string;
     clearCount: number;
+    onBusyChange?: (busy: boolean) => void;
     onCancel: () => void;
     onConfirm: () => Promise<void>;
   }
 
-  let { open, clearLabel, clearCount, onCancel, onConfirm }: Props = $props();
+  let { open, clearLabel, clearCount, onBusyChange, onCancel, onConfirm }: Props = $props();
   let busy = $state(false);
   let error = $state('');
+
+  $effect(() => {
+    onBusyChange?.(busy);
+  });
 
   $effect(() => {
     if (open) {
@@ -31,13 +37,18 @@
       if (e.target === e.currentTarget && !busy) onCancel();
     }}
     onkeydown={(e) => {
-      if (e.key === 'Escape' && !busy) onCancel();
+      if (e.key === 'Escape' && !busy) {
+        e.stopPropagation();
+        onCancel();
+      }
     }}
   >
     <div
+      use:focusTrap
       transition:scale={{ start: 0.96, duration: 150 }}
       role="dialog"
       aria-modal="true"
+      aria-label="确认清空消息"
       class="card-elevated w-[440px] rounded-[6px] bg-paper p-5 shadow-2xl"
     >
       <div class="flex items-start gap-3">

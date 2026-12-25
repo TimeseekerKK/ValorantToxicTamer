@@ -10,14 +10,22 @@
     Pencil,
     Trash2,
     FolderInput,
+    Crosshair,
   } from 'lucide-svelte';
-  import type { CategoryInfo, PageResult, PreviewItem } from '../types';
+  import type {
+    CategoryInfo,
+    DeleteTarget,
+    PageResult,
+    PreviewItem,
+    ScopeRowsResult,
+  } from '../types';
   import { rpc } from '../bridge';
   import {
     clampFocusIndex,
     computeNextScrollTop,
     prunePageCache,
     shouldIgnoreListShortcut,
+    splitHighlightParts,
   } from '../list_logic';
 
   interface Props {
@@ -29,6 +37,7 @@
     filteredCount: number;
     scopeCount: number;
     nextRow: number | null;
+    nextFilteredIndex: number | null;
     fontSize: number;
     categories: CategoryInfo[];
     focusSearchTick: number;
@@ -36,7 +45,7 @@
     onQueryChange: (query: string) => void;
     onAddMessage: () => void;
     onEditMessage: (item: PreviewItem) => void;
-    onDeleteRows: (items: PreviewItem[]) => void;
+    onDeleteRows: (target: DeleteTarget) => void;
     onMoveRows: (rows: number[], category: string) => Promise<void>;
     onSwapRow: (row: number, direction: 'up' | 'down') => Promise<void>;
     onError?: (message: string) => void;
@@ -51,6 +60,7 @@
     filteredCount,
     scopeCount,
     nextRow,
+    nextFilteredIndex,
     fontSize,
     categories,
     focusSearchTick,
@@ -81,10 +91,10 @@
   let scrollRaf: number | null = null;
   let moving = $state(false);
   let swapping = $state(false);
+  let selecting = $state(false);
 
   let batchCategory = $state('uncategorized');
 
-  // Sparse cache keyed by filtered index (0..filteredCount)
   let cache = $state(new Map<number, PreviewItem>());
   let loadingPages = new Set<number>();
   let cacheVersion = '';
@@ -93,6 +103,7 @@
   let focusIdx = $state<number | null>(null);
   let anchorIdx = $state<number | null>(null);
   let markedRows = $state(new Set<number>());
+  let markedPreview = $state(new Map<number, PreviewItem>());
 
   onDestroy(() => {
     if (debounceTimer) clearTimeout(debounceTimer);
@@ -134,9 +145,9 @@
       loadingPages.clear();
       focusIdx = clampFocusIndex(focusIdx, filteredCount, scopeChanged);
       anchorIdx = clampFocusIndex(anchorIdx, filteredCount, scopeChanged);
-      if (scopeChanged) {
-        markedRows = new Set();
-      }
+      // Clear selection whenever revision or scope changes so row shifts can never target wrong items.
+      markedRows = new Set();
+      markedPreview = new Map();
       const nextTop = computeNextScrollTop(
         scrollTop,
         filteredCount,
@@ -236,28 +247,102 @@
     searchEl?.focus();
   }
 
-  function toggleMark(row: number, idx: number, shift: boolean) {
+  function setPreviewEntry(map: Map<number, PreviewItem>, item: PreviewItem) {
+    if (map.size < 20 || map.has(item.row)) {
+      map.set(item.row, item);
+    }
+  }
+
+  async function toggleMark(item: PreviewItem, idx: number, shift: boolean) {
     const next = new Set(markedRows);
+    const nextPrev = new Map(markedPreview);
+
     if (shift && anchorIdx !== null) {
       const lo = Math.min(anchorIdx, idx);
       const hi = Math.max(anchorIdx, idx);
+      let missing = false;
       for (let i = lo; i <= hi; i++) {
-        const item = cache.get(i);
-        if (item) next.add(item.row);
+        if (!cache.has(i)) {
+          missing = true;
+          break;
+        }
+      }
+      if (missing) {
+        const expectedKey = cacheVersion;
+        selecting = true;
+        try {
+          const res = await rpc<ScopeRowsResult>('query_scope_rows', {
+            filter,
+            query,
+            start: lo,
+            end: hi + 1,
+          });
+          if (cacheVersion !== expectedKey) return;
+          for (const r of res.rows) next.add(r);
+          for (const p of res.preview) setPreviewEntry(nextPrev, p);
+        } catch (err) {
+          onError?.(err instanceof Error ? err.message : String(err));
+          return;
+        } finally {
+          selecting = false;
+        }
+      } else {
+        for (let i = lo; i <= hi; i++) {
+          const cached = cache.get(i);
+          if (cached) {
+            next.add(cached.row);
+            setPreviewEntry(nextPrev, cached);
+          }
+        }
       }
     } else {
-      if (next.has(row)) next.delete(row);
-      else next.add(row);
+      if (next.has(item.row)) {
+        next.delete(item.row);
+        nextPrev.delete(item.row);
+      } else {
+        next.add(item.row);
+        setPreviewEntry(nextPrev, item);
+      }
       anchorIdx = idx;
     }
+
     markedRows = next;
+    markedPreview = nextPrev;
     focusIdx = idx;
+  }
+
+  async function toggleSelectAll() {
+    if (!local || filteredCount === 0 || selecting) return;
+    if (markedRows.size >= filteredCount) {
+      markedRows = new Set();
+      markedPreview = new Map();
+      return;
+    }
+    const expectedKey = cacheVersion;
+    selecting = true;
+    try {
+      const res = await rpc<ScopeRowsResult>('query_scope_rows', {
+        filter,
+        query,
+      });
+      if (cacheVersion !== expectedKey) return;
+      const next = new Set(res.rows);
+      const nextPrev = new Map<number, PreviewItem>();
+      for (const p of res.preview) nextPrev.set(p.row, p);
+      markedRows = next;
+      markedPreview = nextPrev;
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      selecting = false;
+    }
   }
 
   function handleRowClick(e: MouseEvent, item: PreviewItem, idx: number) {
     if (!local) return;
+    if (window.getSelection()?.toString().trim()) return;
     if (e.shiftKey || e.ctrlKey) {
-      toggleMark(item.row, idx, e.shiftKey);
+      void toggleMark(item, idx, e.shiftKey);
       return;
     }
     focusIdx = idx;
@@ -265,22 +350,45 @@
     onEditMessage(item);
   }
 
+  function collectDeletePreview(rows: number[]): PreviewItem[] {
+    const out: PreviewItem[] = [];
+    const seen = new Set<number>();
+    for (const r of rows) {
+      const fromMarked = markedPreview.get(r);
+      if (fromMarked && !seen.has(r)) {
+        out.push(fromMarked);
+        seen.add(r);
+      }
+      if (out.length >= 5) return out;
+    }
+    for (const item of cache.values()) {
+      if (markedRows.has(item.row) && !seen.has(item.row)) {
+        out.push(item);
+        seen.add(item.row);
+      }
+      if (out.length >= 5) return out;
+    }
+    return out;
+  }
+
   function deleteMarkedOrFocused() {
     if (!local) return;
     if (markedRows.size > 0) {
-      const items: PreviewItem[] = [];
-      for (const item of cache.values()) {
-        if (markedRows.has(item.row)) items.push(item);
-      }
-      if (items.length > 0) {
-        onDeleteRows(items);
-      }
+      const rows = Array.from(markedRows).sort((a, b) => a - b);
+      const preview = collectDeletePreview(rows);
+      onDeleteRows({ rows, preview });
       return;
     }
     if (focusIdx !== null) {
       const item = cache.get(focusIdx);
-      if (item) onDeleteRows([item]);
+      if (item) onDeleteRows({ rows: [item.row], preview: [item] });
     }
+  }
+
+  function jumpToNext() {
+    if (nextFilteredIndex === null) return;
+    focusIdx = nextFilteredIndex;
+    ensureVisible(nextFilteredIndex);
   }
 
   function onListKeyDown(e: KeyboardEvent) {
@@ -297,6 +405,11 @@
       return;
     }
     if (shouldIgnoreListShortcut(e.target as HTMLElement | null, modalOpen)) {
+      return;
+    }
+    if (e.ctrlKey && e.key.toLowerCase() === 'a' && local && filteredCount > 0) {
+      e.preventDefault();
+      void toggleSelectAll();
       return;
     }
     if (filteredCount === 0) return;
@@ -329,7 +442,7 @@
     } else if (e.key === ' ' && focusIdx !== null && local) {
       e.preventDefault();
       const item = cache.get(focusIdx);
-      if (item) toggleMark(item.row, focusIdx, e.shiftKey);
+      if (item) void toggleMark(item, focusIdx, e.shiftKey);
     } else if ((e.key === 'Enter' || e.key === 'F2') && focusIdx !== null && local) {
       e.preventDefault();
       const item = cache.get(focusIdx);
@@ -340,6 +453,7 @@
     } else if (e.key === 'Escape') {
       if (markedRows.size > 0) {
         markedRows = new Set();
+        markedPreview = new Map();
       } else {
         focusIdx = null;
       }
@@ -366,6 +480,9 @@
   let countLabel = $derived(
     query.trim() ? `${filteredCount} / ${scopeCount} 条` : `共 ${filteredCount} 条`,
   );
+
+  let allSelected = $derived(filteredCount > 0 && markedRows.size >= filteredCount);
+  let virtualHeight = $derived(filteredCount * ROW_HEIGHT + (markedRows.size > 0 && local ? 64 : 0));
 </script>
 
 <svelte:window onkeydown={onListKeyDown} />
@@ -380,7 +497,7 @@
         value={searchDraft}
         oninput={handleSearchInput}
         onkeydown={(e) => {
-          if (e.key === 'Escape' && searchDraft) {
+          if (e.key === 'Escape' && searchDraft && !composing) {
             e.preventDefault();
             e.stopPropagation();
             clearSearch();
@@ -420,8 +537,45 @@
 
   <!-- Sub-header info bar -->
   <div class="flex items-center justify-between gap-2 border-b border-hairline bg-canvas/45 px-4 py-1.5 text-[11px] text-muted">
-    <span class="tabular min-w-0 truncate font-medium text-ink-soft">{activeFilterName} · {countLabel}</span>
-    <span class="min-w-0 truncate text-right">{local ? '单击编辑 · 空格/Ctrl 勾选 · Shift 连选' : '只读预览模式'}</span>
+    <div class="flex min-w-0 items-center gap-2.5">
+      {#if local && filteredCount > 0}
+        <button
+          type="button"
+          disabled={selecting}
+          onclick={() => void toggleSelectAll()}
+          class="flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border transition-all disabled:opacity-50 {allSelected
+            ? 'border-valorant bg-valorant text-white'
+            : markedRows.size > 0
+              ? 'border-valorant/70 bg-valorant/15 text-valorant'
+              : 'border-hairline-strong bg-surface hover:border-ink/60'}"
+          title={allSelected ? '取消全选' : '全选当前范围 (Ctrl+A)'}
+          aria-label={allSelected ? '取消全选' : '全选当前范围'}
+        >
+          {#if allSelected}
+            <svg class="h-2.5 w-2.5" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M2.2 6.2L4.8 8.8L9.8 3.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          {:else if markedRows.size > 0}
+            <span class="h-0.5 w-2 rounded-full bg-valorant"></span>
+          {/if}
+        </button>
+      {/if}
+      <span class="tabular min-w-0 truncate font-medium text-ink-soft">{activeFilterName} · {countLabel}</span>
+      {#if nextFilteredIndex !== null}
+        <button
+          type="button"
+          onclick={jumpToNext}
+          class="inline-flex shrink-0 items-center gap-1 rounded-[3px] border border-valorant/30 bg-valorant/8 px-1.5 py-0.5 text-[10.5px] font-medium text-valorant transition-colors hover:bg-valorant/15"
+          title="滚动并聚焦到下一条待发送消息"
+        >
+          <Crosshair class="h-2.5 w-2.5" />
+          <span>定位下一条</span>
+        </button>
+      {/if}
+    </div>
+    <span class="hidden min-w-0 truncate text-right lg:inline">
+      {local ? '单击编辑 · 空格/Ctrl 勾选 · Shift 连选' : '只读预览模式'}
+    </span>
   </div>
 
   <!-- Virtualized Message List -->
@@ -466,7 +620,7 @@
         </div>
       </div>
     {:else}
-      <div class="relative w-full" style="height: {filteredCount * ROW_HEIGHT}px;">
+      <div class="relative w-full" style="height: {virtualHeight}px;">
         {#each visibleIndices as idx (idx)}
           {@const item = cache.get(idx)}
           {@const isNext = item ? item.row === nextRow : false}
@@ -474,12 +628,12 @@
           {@const isFocused = focusIdx === idx}
           <div
             style="position: absolute; top: {idx * ROW_HEIGHT}px; left: 0; right: 0; height: {ROW_HEIGHT}px;"
-            class="group flex items-center border-b border-hairline px-4 transition-colors {isFocused
+            class="group relative flex items-center border-b border-hairline px-4 transition-colors {isFocused
               ? 'bg-surface-hover ring-1 ring-inset ring-ink/30'
               : isNext
-                ? 'bg-valorant/[0.045]'
+                ? 'bg-valorant/[0.05]'
                 : isMarked
-                  ? 'bg-valorant/[0.06]'
+                  ? 'bg-valorant/[0.07]'
                   : 'hover:bg-surface/80'}"
           >
             <!-- Next-to-send crimson left rail -->
@@ -495,7 +649,7 @@
                 aria-checked={isMarked}
                 onclick={(e) => {
                   e.stopPropagation();
-                  toggleMark(item.row, idx, e.shiftKey);
+                  void toggleMark(item, idx, e.shiftKey);
                 }}
                 class="mr-3 flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border transition-all {isMarked
                   ? 'border-valorant bg-valorant text-white'
@@ -515,26 +669,41 @@
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
                 onclick={(e) => handleRowClick(e, item, idx)}
-                class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2"
+                class="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-2"
               >
-                <span class="tabular w-12 shrink-0 font-mono text-[11px] text-muted">#{item.row + 1}</span>
+                <span class="tabular w-11 shrink-0 font-mono text-[11px] text-muted">#{item.row + 1}</span>
+                {#if isNext}
+                  <span class="shrink-0 rounded-[2px] bg-valorant px-1.5 py-0.5 font-display text-[9.5px] font-bold tracking-wider text-white">
+                    下一条
+                  </span>
+                {/if}
                 <span
                   data-selectable="true"
                   class="min-w-0 flex-1 truncate text-ink {isNext ? 'font-semibold' : ''}"
                   style="font-size: {fontSize}px;"
                   title={item.text}
                 >
-                  {item.text}
+                  {#if query.trim()}
+                    {#each splitHighlightParts(item.text, query) as part}
+                      {#if part.match}
+                        <mark class="rounded-[2px] bg-valorant/20 px-0.5 text-ink">{part.text}</mark>
+                      {:else}
+                        {part.text}
+                      {/if}
+                    {/each}
+                  {:else}
+                    {item.text}
+                  {/if}
                 </span>
                 {#if filter === 'all'}
-                  <span class="max-w-[140px] shrink-0 truncate rounded-[3px] border border-hairline bg-canvas/70 px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+                  <span class="max-w-[130px] shrink-0 truncate rounded-[3px] border border-hairline bg-canvas/70 px-2 py-0.5 text-[11px] font-medium text-ink-soft transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
                     {item.category_name}
                   </span>
                 {/if}
               </div>
 
               {#if local}
-                <div class="ml-2 flex shrink-0 items-center gap-0.5 rounded-[4px] border border-hairline-strong bg-surface p-0.5 opacity-0 shadow-xs transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                <div class="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-0.5 rounded-[4px] border border-hairline-strong bg-surface p-0.5 opacity-0 shadow-md transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
                   {#if !query.trim()}
                     <button
                       type="button"
@@ -568,7 +737,7 @@
                   </button>
                   <button
                     type="button"
-                    onclick={() => onDeleteRows([item])}
+                    onclick={() => onDeleteRows({ rows: [item.row], preview: [item] })}
                     class="rounded-[3px] p-1 text-muted transition-colors hover:bg-valorant/12 hover:text-valorant"
                     title="删除"
                     aria-label="删除消息"
@@ -590,13 +759,13 @@
   {#if markedRows.size > 0 && local}
     <div
       transition:fly={{ y: 10, duration: 160 }}
-      class="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-[5px] border border-valorant/80 bg-ink px-4 py-2 text-surface shadow-xl"
+      class="absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-[5px] border border-valorant/80 bg-[#141D28] px-3 py-1.5 text-white shadow-xl"
     >
-      <span class="tabular text-xs font-semibold text-white">已选 {markedRows.size} 项</span>
-      <span class="text-white/25">|</span>
+      <span class="tabular shrink-0 text-xs font-semibold text-white">已选 {markedRows.size} 项</span>
+      <span class="shrink-0 text-white/25">|</span>
       <select
         bind:value={batchCategory}
-        class="h-7 rounded-[3px] border border-white/20 bg-[#1B2432] px-2 text-xs text-white focus:border-valorant focus:outline-none"
+        class="h-7 min-w-[88px] max-w-[140px] rounded-[3px] border border-white/20 bg-[#1B2432] px-2 text-xs text-white focus:border-valorant focus:outline-none"
       >
         {#each categories as cat}
           <option value={cat.id}>{cat.name}</option>
@@ -612,11 +781,12 @@
           try {
             await onMoveRows(rows, batchCategory);
             markedRows = new Set();
+            markedPreview = new Map();
           } finally {
             moving = false;
           }
         }}
-        class="flex items-center gap-1 rounded-[3px] border border-white/20 bg-white/10 px-2.5 py-1 text-xs text-white transition-colors hover:bg-white/20 disabled:opacity-50"
+        class="flex shrink-0 items-center gap-1 rounded-[3px] border border-white/20 bg-white/10 px-2.5 py-1 text-xs text-white transition-colors hover:bg-white/20 disabled:opacity-50"
       >
         <FolderInput class="h-3.5 w-3.5" />
         <span>移动</span>
@@ -624,15 +794,18 @@
       <button
         type="button"
         onclick={deleteMarkedOrFocused}
-        class="flex items-center gap-1 rounded-[3px] bg-valorant px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-valorant-dark"
+        class="flex shrink-0 items-center gap-1 rounded-[3px] bg-valorant px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-valorant-dark"
       >
         <Trash2 class="h-3.5 w-3.5" />
         <span>删除</span>
       </button>
       <button
         type="button"
-        onclick={() => (markedRows = new Set())}
-        class="rounded-[3px] px-2 py-1 text-xs text-white/70 transition-colors hover:text-white"
+        onclick={() => {
+          markedRows = new Set();
+          markedPreview = new Map();
+        }}
+        class="shrink-0 rounded-[3px] px-2 py-1 text-xs text-white/70 transition-colors hover:text-white"
       >
         取消
       </button>

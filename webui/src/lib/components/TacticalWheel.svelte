@@ -8,6 +8,8 @@
     enabled: boolean;
     paused: boolean;
     busy: boolean;
+    compactWidth?: boolean;
+    compactHeight?: boolean;
     options: WheelOption[];
     selectedCategories: string[];
     preview: PreviewItem[];
@@ -23,6 +25,8 @@
     enabled,
     paused,
     busy,
+    compactWidth = false,
+    compactHeight = false,
     options,
     selectedCategories,
     preview,
@@ -38,6 +42,8 @@
   let sorting = $state(false);
   let livePreview = $state<PreviewItem[]>([]);
   let previewRequest = 0;
+
+  let wheelOptions = $derived(options.filter((o) => !o.is_all));
 
   $effect(() => {
     if (!hoverId && !sorting) {
@@ -112,9 +118,7 @@
       livePreview = preview;
       return;
     }
-    if (opt.is_all) {
-      void refreshPreview([]);
-    } else if (opt.available) {
+    if (opt.available) {
       void refreshPreview([opt.id]);
     } else {
       livePreview = [];
@@ -122,18 +126,18 @@
   }
 
   function handleLeftClick(opt: WheelOption) {
-    if (busy) return;
-    if (opt.is_all) {
-      sorting = false;
-      draftOrder = [];
-      void onUseAll();
-      return;
-    }
-    if (!opt.available) return;
+    if (busy || !opt.available) return;
     if (!sorting) {
       sorting = true;
       draftOrder = [opt.id];
-    } else if (!draftOrder.includes(opt.id)) {
+    } else if (draftOrder.includes(opt.id)) {
+      draftOrder = draftOrder.filter((id) => id !== opt.id);
+      if (draftOrder.length === 0) {
+        sorting = false;
+        livePreview = preview;
+        return;
+      }
+    } else {
       draftOrder = [...draftOrder, opt.id];
     }
     void refreshPreview(draftOrder);
@@ -141,7 +145,7 @@
 
   function handleRightClick(e: MouseEvent, opt: WheelOption) {
     e.preventDefault();
-    if (opt.is_all || !sorting) return;
+    if (!sorting) return;
     draftOrder = draftOrder.filter((id) => id !== opt.id);
     if (draftOrder.length === 0) {
       sorting = false;
@@ -170,7 +174,7 @@
   }
 </script>
 
-<aside class="flex w-[348px] shrink-0 flex-col gap-2.5 border-l border-hairline bg-canvas p-3">
+<aside class="flex shrink-0 flex-col gap-2.5 border-l border-hairline bg-canvas p-3 transition-[width] duration-150 {compactWidth ? 'w-[304px]' : 'w-[348px]'}">
   <!-- 1. Combat Control Card -->
   <div class="card-elevated rounded-[6px] p-3">
     <div class="flex items-center justify-between gap-2">
@@ -184,7 +188,7 @@
           排序中 · 已选 {draftOrder.length} 项
         </span>
       {:else}
-        <span class="max-w-[175px] truncate rounded-full border border-hairline bg-paper px-2 py-0.5 text-[10.5px] text-muted" title={modeLabel}>
+        <span class="max-w-[165px] truncate rounded-full border border-hairline bg-paper px-2 py-0.5 text-[10.5px] text-muted" title={modeLabel}>
           {local ? modeLabel : '只读演示'}
         </span>
       {/if}
@@ -238,7 +242,7 @@
       <path d="M9 1V9H1" stroke="currentColor" stroke-width="1.2" />
     </svg>
 
-    <svg viewBox="0 0 320 320" class="h-[234px] w-[234px] select-none overflow-visible">
+    <svg viewBox="0 0 320 320" class="select-none overflow-visible transition-[width,height] duration-150 {compactHeight ? 'h-[192px] w-[192px]' : 'h-[234px] w-[234px]'}">
       <defs>
         <linearGradient id="wheelRedGrad" x1="0%" y1="0%" x2="0%" y2="100%">
           <stop offset="0%" stop-color="#FF5463" />
@@ -247,8 +251,8 @@
       </defs>
 
       <!-- Recessed dial plate ring -->
-      <circle cx={CX} cy={CY} r={R_OUTER + 1} fill="rgba(17, 24, 34, 0.035)" stroke="rgba(17, 24, 34, 0.08)" stroke-width="1" />
-      <circle cx={CX} cy={CY} r={R_INNER - 2} fill="none" stroke="rgba(17, 24, 34, 0.08)" stroke-width="1" />
+      <circle cx={CX} cy={CY} r={R_OUTER + 1} fill="var(--color-hairline)" opacity="0.45" stroke="var(--color-hairline-strong)" stroke-width="1" />
+      <circle cx={CX} cy={CY} r={R_INNER - 2} fill="none" stroke="var(--color-hairline-strong)" stroke-width="1" />
 
       <!-- Outer precision degree ticks -->
       {#each TICKS as tick}
@@ -262,23 +266,23 @@
           {y1}
           {x2}
           {y2}
-          stroke="#111822"
+          stroke="var(--color-ink)"
           stroke-opacity={major ? 0.45 : mid ? 0.25 : 0.12}
           stroke-width={major ? 1.3 : 0.9}
         />
       {/each}
 
-      {#each options as opt, idx}
+      {#each wheelOptions as opt, idx}
         {@const isHovered = hoverId === opt.id}
         {@const draftIdx = draftOrder.indexOf(opt.id)}
-        {@const isActive = selectedCategories.includes(opt.id) || (opt.is_all && selectedCategories.length === 0)}
-        {@const [lx, ly] = labelPos(idx, options.length)}
-        {@const step = 360 / Math.max(options.length, 1)}
+        {@const isActive = selectedCategories.includes(opt.id)}
+        {@const [lx, ly] = labelPos(idx, wheelOptions.length)}
+        {@const step = 360 / Math.max(wheelOptions.length, 1)}
         {@const rad = ((idx * step - 90) * Math.PI) / 180}
-        {@const pop = isHovered && (opt.available || opt.is_all) ? 4.5 : 0}
+        {@const pop = isHovered && opt.available ? 4.5 : 0}
         {@const tx = Math.cos(rad) * pop}
         {@const ty = Math.sin(rad) * pop}
-        {@const isRedFill = draftIdx < 0 && (isHovered || isActive) && (opt.available || opt.is_all)}
+        {@const isRedFill = draftIdx < 0 && (isHovered || isActive) && opt.available}
 
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -290,29 +294,31 @@
           onclick={() => handleLeftClick(opt)}
           oncontextmenu={(e) => handleRightClick(e, opt)}
         >
+          <title>{opt.name}（{opt.count} 条）</title>
           <path
-            d={sectorPath(idx, options.length, R_INNER, R_OUTER)}
-            fill={!opt.available && !opt.is_all
-              ? '#ECE8E0'
+            d={sectorPath(idx, wheelOptions.length, R_INNER, R_OUTER)}
+            fill-rule="evenodd"
+            fill={!opt.available
+              ? 'var(--color-wheel-disabled)'
               : draftIdx >= 0
                 ? '#141D28'
                 : isRedFill
                   ? 'url(#wheelRedGrad)'
-                  : '#FFFFFF'}
-            stroke={!opt.available && !opt.is_all
-              ? 'rgba(17, 24, 34, 0.10)'
+                  : 'var(--color-wheel-surface)'}
+            stroke={!opt.available
+              ? 'var(--color-hairline)'
               : draftIdx >= 0
-                ? '#141D28'
+                ? '#FF4655'
                 : isRedFill
                   ? '#D42838'
-                  : 'rgba(17, 24, 34, 0.16)'}
+                  : 'var(--color-hairline-strong)'}
             stroke-width={draftIdx >= 0 || isHovered ? 1.4 : 1}
             class="transition-colors duration-150"
           />
 
           {#if isRedFill || draftIdx >= 0}
             <path
-              d={outerArcPath(idx, options.length, R_OUTER - 3)}
+              d={outerArcPath(idx, wheelOptions.length, R_OUTER - 3)}
               fill="none"
               stroke={draftIdx >= 0 ? '#FF4655' : 'rgba(255, 255, 255, 0.55)'}
               stroke-width="1.6"
@@ -326,11 +332,11 @@
             text-anchor="middle"
             dominant-baseline="middle"
             class="pointer-events-none text-[12px] font-bold"
-            fill={!opt.available && !opt.is_all
-              ? '#9BA5B0'
+            fill={!opt.available
+              ? 'var(--color-wheel-disabled-text)'
               : draftIdx >= 0 || isRedFill
                 ? '#FFFFFF'
-                : '#111822'}
+                : 'var(--color-ink)'}
           >
             {truncate(opt.name, 7)}
           </text>
@@ -340,11 +346,11 @@
             text-anchor="middle"
             dominant-baseline="middle"
             class="pointer-events-none text-[10px]"
-            fill={!opt.available && !opt.is_all
-              ? '#B5BDC6'
+            fill={!opt.available
+              ? 'var(--color-wheel-disabled-sub)'
               : draftIdx >= 0 || isRedFill
                 ? 'rgba(255,255,255,0.84)'
-                : '#64707D'}
+                : 'var(--color-muted)'}
           >
             {opt.count} 条
           </text>
@@ -375,13 +381,14 @@
           void onUseAll();
         }}
       >
-        <circle cx={CX} cy={CY + 2} r={R_INNER - 5} fill="rgba(17, 24, 34, 0.08)" />
+        <title>切回全部消息</title>
+        <circle cx={CX} cy={CY + 2} r={R_INNER - 5} fill="var(--color-hairline)" />
         <circle
           cx={CX}
           cy={CY}
           r={R_INNER - 6}
-          fill={selectedCategories.length === 0 ? '#FFFFFF' : '#F3F0EA'}
-          stroke={selectedCategories.length === 0 ? '#FF4655' : 'rgba(17, 24, 34, 0.22)'}
+          fill={selectedCategories.length === 0 ? 'var(--color-wheel-hub-active)' : 'var(--color-wheel-hub)'}
+          stroke={selectedCategories.length === 0 ? '#FF4655' : 'var(--color-hairline-strong)'}
           stroke-width={selectedCategories.length === 0 ? 1.8 : 1.2}
         />
         <circle
@@ -389,13 +396,13 @@
           cy={CY}
           r={R_INNER - 10}
           fill="none"
-          stroke="rgba(17, 24, 34, 0.08)"
+          stroke="var(--color-hairline)"
           stroke-width="0.8"
         />
-        <text x={CX} y={CY - 5} text-anchor="middle" fill="#111822" class="text-[12px] font-bold">
+        <text x={CX} y={CY - 5} text-anchor="middle" fill="var(--color-ink)" class="text-[12px] font-bold">
           全部消息
         </text>
-        <text x={CX} y={CY + 11} text-anchor="middle" fill="#64707D" class="text-[10px]">
+        <text x={CX} y={CY + 11} text-anchor="middle" fill="var(--color-muted)" class="text-[10px]">
           {selectedCategories.length === 0 ? '当前范围' : '点击切回'}
         </text>
       </g>
@@ -420,9 +427,13 @@
           <span>取消</span>
         </button>
       </div>
+    {:else if wheelOptions.length === 0}
+      <p class="mt-1 px-2 text-center text-[10.5px] text-muted">
+        暂无可用预设类别，可点击左侧「轮盘预设」配置
+      </p>
     {:else}
       <p class="mt-1 px-2 text-center text-[10.5px] text-muted">
-        左键依次加入轮盘排序，右键移除；单选后上方应用
+        左键点选加入/移出排序，右键移出；下方确认应用
       </p>
     {/if}
   </div>
@@ -448,7 +459,7 @@
       {@const rest = livePreview.slice(1)}
       <div class="editorial-scroll flex flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5">
         <!-- Hero Next #1 Card -->
-        <div class="rounded-[5px] border-l-[3px] border-l-valorant bg-[#141D28] px-3 py-2.5 text-white shadow-xs">
+        <div class="rounded-[5px] border border-white/10 border-l-[3px] border-l-valorant bg-[#141D28] px-3 py-2.5 text-white shadow-xs">
           <div class="mb-1 flex items-center justify-between gap-2">
             <span class="rounded-[2px] bg-valorant px-1.5 py-0.5 font-display text-[10px] font-bold tracking-wider text-white">
               NEXT #1
@@ -467,7 +478,7 @@
               {idx + 2}
             </span>
             <p class="min-w-0 flex-1 truncate text-ink" title={item.text}>{item.text}</p>
-            <span class="max-w-[110px] shrink-0 truncate text-[10px] text-muted">{item.category_name}</span>
+            <span class="max-w-[100px] shrink-0 truncate text-[10px] text-muted">{item.category_name}</span>
           </div>
         {/each}
       </div>

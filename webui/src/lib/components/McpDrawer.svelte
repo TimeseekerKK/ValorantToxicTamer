@@ -3,6 +3,7 @@
   import { X, RefreshCw, Copy, Check, KeyRound } from 'lucide-svelte';
   import type { McpState } from '../types';
   import { rpc } from '../bridge';
+  import { focusTrap } from '../focus_trap';
   import ToggleSwitch from './ToggleSwitch.svelte';
 
   interface Props {
@@ -109,6 +110,7 @@
 
   async function switchTab(nextTab: 'history' | 'json' | 'toml') {
     tab = nextTab;
+    copied = false;
     error = '';
     if (nextTab === 'history') {
       await load();
@@ -146,13 +148,18 @@
       if (e.target === e.currentTarget) onClose();
     }}
     onkeydown={(e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !busy) {
+        e.stopPropagation();
+        onClose();
+      }
     }}
   >
     <div
+      use:focusTrap
       transition:fly={{ x: 32, duration: 180 }}
       role="dialog"
       aria-modal="true"
+      aria-label="本机 MCP 服务与权限"
       class="flex h-full w-[520px] flex-col border-l border-hairline-strong bg-paper shadow-2xl"
     >
       <div class="flex items-center justify-between border-b border-hairline bg-canvas/70 px-5 py-4">
@@ -166,7 +173,7 @@
                   运行中
                 </span>
               {:else if mcp?.saved}
-                <span class="rounded-full border border-amber-600/30 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                <span class="rounded-full border border-amber-600/30 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
                   待清理旧配置
                 </span>
               {:else}
@@ -216,6 +223,23 @@
               </div>
               {#if locked}
                 <span class="text-[10.5px] text-muted">停用后可修改权限</span>
+              {:else}
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onclick={() => (grants = grants.map((_, i) => i < 2))}
+                    class="rounded-[3px] border border-hairline-strong bg-paper px-2 py-0.5 text-[10.5px] text-ink-soft transition-colors hover:bg-surface-hover hover:text-ink"
+                  >
+                    仅只读
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => (grants = grants.map(() => false))}
+                    class="rounded-[3px] border border-hairline-strong bg-paper px-2 py-0.5 text-[10.5px] text-ink-soft transition-colors hover:bg-surface-hover hover:text-ink"
+                  >
+                    清空勾选
+                  </button>
+                </div>
               {/if}
             </div>
 
@@ -236,7 +260,7 @@
                     <span class="truncate">{perm.label}</span>
                   </span>
                   {#if perm.confirm}
-                    <span class="shrink-0 rounded-[2px] bg-amber-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-amber-800">
+                    <span class="shrink-0 rounded-[2px] bg-amber-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-amber-800 dark:text-amber-300">
                       需确认
                     </span>
                   {/if}
@@ -252,9 +276,9 @@
                 type="button"
                 disabled={busy}
                 onclick={toggleService}
-                class="rounded-[4px] px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition-all active:translate-y-[0.5px] disabled:opacity-50 {mcp.active
-                  ? 'bg-ink hover:bg-ink-soft'
-                  : 'bg-gradient-to-b from-[#FF5261] to-[#E13242] hover:brightness-105'}"
+                class="rounded-[4px] px-4 py-1.5 text-xs font-semibold shadow-xs transition-all active:translate-y-[0.5px] disabled:opacity-50 {mcp.active
+                  ? 'bg-ink text-paper hover:bg-ink-soft'
+                  : 'bg-gradient-to-b from-[#FF5261] to-[#E13242] text-white hover:brightness-105'}"
               >
                 {mcp.active ? '停用服务' : mcp.saved ? '清除配置' : '启用服务'}
               </button>
@@ -319,7 +343,7 @@
                   type="button"
                   onclick={() => void switchTab('history')}
                   class="rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors {tab === 'history'
-                    ? 'bg-ink text-white'
+                    ? 'bg-ink text-paper'
                     : 'text-ink-soft hover:bg-surface-hover'}"
                 >
                   请求历史
@@ -329,7 +353,7 @@
                   disabled={!mcp.active}
                   onclick={() => void switchTab('json')}
                   class="rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 {tab === 'json'
-                    ? 'bg-ink text-white'
+                    ? 'bg-ink text-paper'
                     : 'text-ink-soft hover:bg-surface-hover'}"
                 >
                   JSON 配置
@@ -339,7 +363,7 @@
                   disabled={!mcp.active}
                   onclick={() => void switchTab('toml')}
                   class="rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 {tab === 'toml'
-                    ? 'bg-ink text-white'
+                    ? 'bg-ink text-paper'
                     : 'text-ink-soft hover:bg-surface-hover'}"
                 >
                   TOML 配置
@@ -374,7 +398,7 @@
 
             <pre
               data-selectable="true"
-              class="editorial-scroll flex-1 overflow-auto bg-[#141D28] p-3.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-slate-200 select-text"
+              class="editorial-scroll flex-1 overflow-auto bg-code-bg p-3.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-code-ink select-text"
             >{tab === 'history' ? (mcp.history || '暂无调用记录。') : configText}</pre>
 
             <div class="border-t border-hairline bg-paper/60 px-3 py-1.5 text-[10.5px] text-muted">

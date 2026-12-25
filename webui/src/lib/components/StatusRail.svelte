@@ -18,7 +18,7 @@
   });
 </script>
 
-<footer class="flex h-8 shrink-0 items-center justify-between border-t border-hairline bg-[#DFDAD0] px-4 text-[11px] text-ink-soft select-none">
+<footer class="flex h-8 shrink-0 items-center justify-between border-t border-hairline bg-status-rail px-4 text-[11px] text-ink-soft select-none">
   <div class="flex min-w-0 items-center gap-2.5">
     <div class="flex max-w-[240px] shrink-0 items-center gap-1.5">
       <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-valorant"></span>
