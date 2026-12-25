@@ -272,7 +272,7 @@
                       重复 · 跳过
                     </span>
                   {:else if row.duplicate}
-                    <span class="shrink-0 rounded-[2px] bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                    <span class="shrink-0 rounded-[2px] bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
                       重复 · 保留
                     </span>
                   {:else}

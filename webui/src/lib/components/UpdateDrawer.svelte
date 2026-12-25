@@ -147,7 +147,7 @@
                     type="button"
                     disabled={busyOrSubmitting}
                     onclick={() => void setChannel('stable', true)}
-                    class="flex items-center gap-1 rounded-[4px] border border-amber-600/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/20 disabled:opacity-45"
+                    class="flex items-center gap-1 rounded-[4px] border border-amber-600/35 bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-500/20 disabled:opacity-45 dark:text-amber-300"
                   >
                     <Wrench class="h-3 w-3" />
                     <span>修复设置</span>
@@ -160,7 +160,7 @@
                     disabled={busyOrSubmitting}
                     onclick={() => void setChannel('stable')}
                     class="rounded-[3px] px-3 py-1 font-medium transition-colors disabled:opacity-50 {updateState.channel === 'stable'
-                      ? 'bg-ink text-white'
+                      ? 'bg-ink text-paper'
                       : 'text-ink-soft hover:text-ink'}"
                   >
                     正式版
@@ -230,7 +230,7 @@
             {/if}
 
             {#if updateState.available?.downgrade_warning || updateState.verified?.downgrade_warning}
-              <div class="flex items-center gap-2 rounded-[4px] border border-amber-600/35 bg-amber-500/12 px-3 py-2 text-xs text-amber-800">
+              <div class="flex items-center gap-2 rounded-[4px] border border-amber-600/35 bg-amber-500/12 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
                 <AlertTriangle class="h-4 w-4 shrink-0" />
                 <span>目标正式版低于当前 Beta，安装后将降级。</span>
               </div>

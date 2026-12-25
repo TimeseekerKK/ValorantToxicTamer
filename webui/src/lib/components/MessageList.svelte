@@ -696,7 +696,7 @@
                   {/if}
                 </span>
                 {#if filter === 'all'}
-                  <span class="max-w-[130px] shrink-0 truncate rounded-[3px] border border-hairline bg-canvas/70 px-2 py-0.5 text-[11px] font-medium text-ink-soft">
+                  <span class="max-w-[130px] shrink-0 truncate rounded-[3px] border border-hairline bg-canvas/70 px-2 py-0.5 text-[11px] font-medium text-ink-soft transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
                     {item.category_name}
                   </span>
                 {/if}
@@ -759,13 +759,13 @@
   {#if markedRows.size > 0 && local}
     <div
       transition:fly={{ y: 10, duration: 160 }}
-      class="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-[5px] border border-valorant/80 bg-[#141D28] px-4 py-2 text-white shadow-xl"
+      class="absolute bottom-3 left-1/2 z-20 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center justify-center gap-1.5 rounded-[5px] border border-valorant/80 bg-[#141D28] px-3 py-1.5 text-white shadow-xl"
     >
-      <span class="tabular text-xs font-semibold text-white">已选 {markedRows.size} 项</span>
-      <span class="text-white/25">|</span>
+      <span class="tabular shrink-0 text-xs font-semibold text-white">已选 {markedRows.size} 项</span>
+      <span class="shrink-0 text-white/25">|</span>
       <select
         bind:value={batchCategory}
-        class="h-7 rounded-[3px] border border-white/20 bg-[#1B2432] px-2 text-xs text-white focus:border-valorant focus:outline-none"
+        class="h-7 max-w-[130px] min-w-0 rounded-[3px] border border-white/20 bg-[#1B2432] px-2 text-xs text-white focus:border-valorant focus:outline-none"
       >
         {#each categories as cat}
           <option value={cat.id}>{cat.name}</option>
@@ -786,7 +786,7 @@
             moving = false;
           }
         }}
-        class="flex items-center gap-1 rounded-[3px] border border-white/20 bg-white/10 px-2.5 py-1 text-xs text-white transition-colors hover:bg-white/20 disabled:opacity-50"
+        class="flex shrink-0 items-center gap-1 rounded-[3px] border border-white/20 bg-white/10 px-2.5 py-1 text-xs text-white transition-colors hover:bg-white/20 disabled:opacity-50"
       >
         <FolderInput class="h-3.5 w-3.5" />
         <span>移动</span>
@@ -794,7 +794,7 @@
       <button
         type="button"
         onclick={deleteMarkedOrFocused}
-        class="flex items-center gap-1 rounded-[3px] bg-valorant px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-valorant-dark"
+        class="flex shrink-0 items-center gap-1 rounded-[3px] bg-valorant px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-valorant-dark"
       >
         <Trash2 class="h-3.5 w-3.5" />
         <span>删除</span>
@@ -805,7 +805,7 @@
           markedRows = new Set();
           markedPreview = new Map();
         }}
-        class="rounded-[3px] px-2 py-1 text-xs text-white/70 transition-colors hover:text-white"
+        class="shrink-0 rounded-[3px] px-2 py-1 text-xs text-white/70 transition-colors hover:text-white"
       >
         取消
       </button>

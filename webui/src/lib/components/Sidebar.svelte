@@ -166,6 +166,18 @@
 
         <button
           type="button"
+          onclick={onOpenSettings}
+          class="flex h-8 w-8 items-center justify-center rounded-[5px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+          title="软件设置"
+          aria-label="软件设置"
+        >
+          <Settings class="h-4 w-4" />
+        </button>
+
+        <div class="my-0.5 w-6 border-t border-hairline"></div>
+
+        <button
+          type="button"
           disabled={clearCount === 0}
           onclick={onOpenClear}
           class="flex h-8 w-8 items-center justify-center rounded-[5px] text-muted transition-colors hover:bg-valorant/12 hover:text-valorant disabled:opacity-35"
@@ -173,16 +185,6 @@
           aria-label={`清空${clearLabel}（${clearCount}）…`}
         >
           <Trash2 class="h-4 w-4" />
-        </button>
-
-        <button
-          type="button"
-          onclick={onOpenSettings}
-          class="flex h-8 w-8 items-center justify-center rounded-[5px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
-          title="软件设置"
-          aria-label="软件设置"
-        >
-          <Settings class="h-4 w-4" />
         </button>
       </div>
     {/if}

@@ -173,7 +173,7 @@
                   运行中
                 </span>
               {:else if mcp?.saved}
-                <span class="rounded-full border border-amber-600/30 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                <span class="rounded-full border border-amber-600/30 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
                   待清理旧配置
                 </span>
               {:else}
@@ -260,7 +260,7 @@
                     <span class="truncate">{perm.label}</span>
                   </span>
                   {#if perm.confirm}
-                    <span class="shrink-0 rounded-[2px] bg-amber-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-amber-800">
+                    <span class="shrink-0 rounded-[2px] bg-amber-500/15 px-1 py-0.5 text-[9.5px] font-semibold text-amber-800 dark:text-amber-300">
                       需确认
                     </span>
                   {/if}
@@ -276,9 +276,9 @@
                 type="button"
                 disabled={busy}
                 onclick={toggleService}
-                class="rounded-[4px] px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition-all active:translate-y-[0.5px] disabled:opacity-50 {mcp.active
-                  ? 'bg-ink hover:bg-ink-soft'
-                  : 'bg-gradient-to-b from-[#FF5261] to-[#E13242] hover:brightness-105'}"
+                class="rounded-[4px] px-4 py-1.5 text-xs font-semibold shadow-xs transition-all active:translate-y-[0.5px] disabled:opacity-50 {mcp.active
+                  ? 'bg-ink text-paper hover:bg-ink-soft'
+                  : 'bg-gradient-to-b from-[#FF5261] to-[#E13242] text-white hover:brightness-105'}"
               >
                 {mcp.active ? '停用服务' : mcp.saved ? '清除配置' : '启用服务'}
               </button>
@@ -343,7 +343,7 @@
                   type="button"
                   onclick={() => void switchTab('history')}
                   class="rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors {tab === 'history'
-                    ? 'bg-ink text-white'
+                    ? 'bg-ink text-paper'
                     : 'text-ink-soft hover:bg-surface-hover'}"
                 >
                   请求历史
@@ -353,7 +353,7 @@
                   disabled={!mcp.active}
                   onclick={() => void switchTab('json')}
                   class="rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 {tab === 'json'
-                    ? 'bg-ink text-white'
+                    ? 'bg-ink text-paper'
                     : 'text-ink-soft hover:bg-surface-hover'}"
                 >
                   JSON 配置
@@ -363,7 +363,7 @@
                   disabled={!mcp.active}
                   onclick={() => void switchTab('toml')}
                   class="rounded-[3px] px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 {tab === 'toml'
-                    ? 'bg-ink text-white'
+                    ? 'bg-ink text-paper'
                     : 'text-ink-soft hover:bg-surface-hover'}"
                 >
                   TOML 配置
