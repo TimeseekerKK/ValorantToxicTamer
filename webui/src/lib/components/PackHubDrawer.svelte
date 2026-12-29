@@ -590,7 +590,7 @@
                     {#if item.sample_messages.length > 0}
                       <div class="mt-2.5 rounded-[4px] border border-hairline bg-paper/70 px-3 py-2 space-y-1">
                         <div class="text-[10px] font-bold tracking-wider text-muted">内容摘录</div>
-                        {#each item.sample_messages.slice(0, 3) as sample}
+                        {#each item.sample_messages.slice(0, 7) as sample}
                           <p class="truncate text-[11.5px] text-ink">· {sample}</p>
                         {/each}
                       </div>
@@ -889,7 +889,7 @@
                   </div>
                   <textarea
                     readonly
-                    rows={8}
+                    rows={12}
                     value={exportResult.share_intro}
                     class="w-full rounded-[4px] border border-hairline bg-paper p-2.5 font-sans text-xs leading-relaxed text-ink focus:outline-none"
                   ></textarea>

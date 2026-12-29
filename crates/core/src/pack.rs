@@ -319,7 +319,7 @@ impl Pack {
             self.message_count(),
             cat_names
         ));
-        let samples = self.sample_messages(3);
+        let samples = self.sample_messages(7);
         if !samples.is_empty() {
             lines.push("精选示例：".into());
             for sample in samples {
@@ -628,9 +628,13 @@ mod tests {
 
     #[test]
     fn share_intro_contains_metadata_and_samples() {
-        let intro = sample_pack().share_intro();
+        let mut pack = sample_pack();
+        pack.categories[0].messages = (1..=8).map(|i| format!("示例消息{i}")).collect();
+        let intro = pack.share_intro();
         assert!(intro.contains("优雅回怼示例 (v1.0.0)"));
         assert!(intro.contains("#优雅回怼 #整活玩梗"));
-        assert!(intro.contains("- 你这枪法很艺术"));
+        assert!(intro.contains("- 示例消息1"));
+        assert!(intro.contains("- 示例消息7"));
+        assert!(!intro.contains("- 示例消息8"));
     }
 }
