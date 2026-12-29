@@ -230,6 +230,7 @@ export interface PackExportResult {
   pack_json: string;
   share_intro: string;
   submit_url: string;
+  submit_prefilled: boolean;
 }
 
 export interface PackImportReport {

@@ -66,6 +66,9 @@
   let exportError = $state('');
   let exportBusy = $state(false);
   let savedPath = $state('');
+  let submitGuide = $state<PackExportResult | null>(null);
+  let submitCopied = $state(false);
+  let submitOpened = $state(false);
 
   // Local dropzone
   let dragging = $state(false);
@@ -344,14 +347,47 @@
   async function openGitHubSubmit() {
     const res = exportResult ?? (await generateExportPreview());
     if (!res) return;
+    if (res.submit_prefilled) {
+      try {
+        await navigator.clipboard.writeText(res.pack_json);
+      } catch {
+        // Prefilled in URL already; clipboard copy is best-effort backup.
+      }
+      try {
+        await rpc('packs_open_submit', { url: res.submit_url });
+        onToast('success', '已自动填好表单与语录包内容，在网页中勾选确认并提交即可');
+      } catch (err) {
+        exportError = err instanceof Error ? err.message : String(err);
+      }
+      return;
+    }
+
+    // Large pack: copy JSON first and open a clear 2-step paste guide before launching browser.
+    submitOpened = false;
     try {
       await navigator.clipboard.writeText(res.pack_json);
+      submitCopied = true;
     } catch {
-      // Ignore clipboard fallback error; user can still copy manually below.
+      submitCopied = false;
+    }
+    submitGuide = res;
+  }
+
+  async function confirmLargePackSubmit() {
+    if (!submitGuide) return;
+    try {
+      await navigator.clipboard.writeText(submitGuide.pack_json);
+      submitCopied = true;
+    } catch {
+      submitCopied = false;
     }
     try {
-      await rpc('packs_open_submit', { url: res.submit_url });
-      onToast('success', '已复制语录包 JSON 并打开 GitHub 投稿页，粘贴或附带文件后即可提交审核');
+      await rpc('packs_open_submit', { url: submitGuide.submit_url });
+      submitOpened = true;
+      onToast(
+        'info',
+        '已打开 GitHub 投稿页：请在「语录包 JSON 内容」框按 Ctrl + V 粘贴，勾选确认后提交',
+      );
     } catch (err) {
       exportError = err instanceof Error ? err.message : String(err);
     }
@@ -385,7 +421,11 @@
     onkeydown={(e) => {
       if (e.key === 'Escape' && !exportBusy && !pickingLocal) {
         e.stopPropagation();
-        onClose();
+        if (submitGuide) {
+          submitGuide = null;
+        } else {
+          onClose();
+        }
       }
     }}
   >
@@ -906,7 +946,7 @@
 
               <div class="rounded-[4px] bg-paper/80 px-3 py-2 text-[11px] leading-relaxed text-muted">
                 <strong class="text-ink-soft">投稿上线说明：</strong>
-                点击「前往 GitHub 投稿」会自动复制校验通过的语录包 JSON 并打开预填表单；粘贴 JSON（或附上导出的 .vttpack.json）并提交 Issue 后，维护者审核通过并打上 <code class="font-mono text-ink">approved</code> 标签，GitHub Actions 会自动合入并同步到语录广场（请确保不含色情涉政或广告引流，后果自负）。
+                点击「前往 GitHub 投稿」后，小语录包会自动填好全部表单与正文，直接勾选确认提交即可；较大语录包会先弹出指引并自动复制正文，打开网页后在「语录包 JSON 内容」框按 <kbd class="rounded border border-hairline-strong bg-surface px-1 py-0.2 font-mono text-[10px] text-ink">Ctrl + V</kbd> 粘贴并勾选确认提交。维护者审核通过并打上 <code class="font-mono text-ink">approved</code> 标签后将自动上线（请确保不含色情涉政或广告引流，后果自负）。
               </div>
             </div>
           </div>
@@ -964,6 +1004,104 @@
           {/if}
         {/if}
       </div>
+
+      {#if submitGuide}
+        <!-- Large-pack submission paste guide modal -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          transition:fade={{ duration: 120 }}
+          class="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 p-4"
+          onclick={(e) => {
+            if (e.target === e.currentTarget) submitGuide = null;
+          }}
+          onkeydown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              submitGuide = null;
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="大语录包投稿指引"
+            class="card-elevated w-full max-w-[460px] rounded-[8px] border border-hairline-strong bg-paper p-5 shadow-2xl space-y-3.5"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold text-ink">投稿提示：打开网页后需按 Ctrl + V 粘贴</h3>
+                <p class="mt-0.5 text-[11px] text-muted">
+                  当前语录包共 {submitGuide.message_count} 条（{formatBytes(submitGuide.size_bytes)}），超过网页链接可自动填入的长度上限
+                </p>
+              </div>
+              <button
+                type="button"
+                onclick={() => (submitGuide = null)}
+                class="rounded-[4px] p-1 text-muted hover:bg-surface-hover hover:text-ink"
+                aria-label="关闭指引"
+              >
+                <X class="h-4 w-4" />
+              </button>
+            </div>
+
+            {#if submitCopied}
+              <div class="flex items-center gap-2 rounded-[4px] border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-ready-ink">
+                <Check class="h-3.5 w-3.5 shrink-0" />
+                <span>已将完整语录包内容自动复制到剪贴板，无需再手动寻找文件</span>
+              </div>
+            {:else}
+              <div class="rounded-[4px] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                自动写入剪贴板失败，请先点击下方「重新复制内容」，再打开网页粘贴。
+              </div>
+            {/if}
+
+            <ol class="space-y-2 rounded-[5px] border border-hairline bg-surface/70 p-3.5 text-xs leading-relaxed text-ink">
+              <li class="flex items-start gap-2">
+                <span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-valorant text-[10px] font-bold text-white">1</span>
+                <span>点击下方 <strong>「复制内容并打开 GitHub 投稿页」</strong>，包名、作者、标签和简介会自动填好。</span>
+              </li>
+              <li class="flex items-start gap-2">
+                <span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-valorant text-[10px] font-bold text-white">2</span>
+                <span>
+                  拉到网页最下方的 <strong>「语录包 JSON 内容」</strong> 输入框，点一下按
+                  <kbd class="mx-0.5 rounded border border-hairline-strong bg-paper px-1.5 py-0.5 font-mono text-[11px] font-semibold text-valorant">Ctrl + V</kbd>
+                  粘贴，再勾选底部确认框点击提交即可。
+                </span>
+              </li>
+            </ol>
+
+            {#if submitOpened}
+              <p class="text-[11px] text-muted">
+                已为你打开浏览器。如果中途复制了其他文字导致剪贴板被覆盖，可点下方「重新复制内容」后再回到网页按 Ctrl + V。
+              </p>
+            {/if}
+
+            <div class="flex flex-wrap items-center justify-end gap-2 border-t border-hairline pt-3">
+              <button
+                type="button"
+                onclick={() => {
+                  void copyText(submitGuide!.pack_json, '语录包内容').then(() => {
+                    submitCopied = true;
+                  });
+                }}
+                class="inline-flex items-center gap-1 rounded-[4px] border border-hairline-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover"
+              >
+                <Copy class="h-3.5 w-3.5 text-muted" />
+                <span>重新复制内容</span>
+              </button>
+              <button
+                type="button"
+                onclick={() => void confirmLargePackSubmit()}
+                class="inline-flex items-center gap-1.5 rounded-[4px] bg-gradient-to-b from-[#FF5261] to-[#E13242] px-4 py-1.5 text-xs font-semibold text-white shadow-xs hover:brightness-105"
+              >
+                <Send class="h-3.5 w-3.5" />
+                <span>{submitOpened ? '再次打开投稿页' : '复制内容并打开 GitHub 投稿页'}</span>
+                <ExternalLink class="h-3 w-3 opacity-80" />
+              </button>
+            </div>
+          </div>
+        </div>
+      {/if}
     </div>
   </div>
 {/if}
