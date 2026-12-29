@@ -510,7 +510,7 @@ impl WebPacks {
 pub(super) fn build_export_pack(
     app: &Desktop,
     params: &Value,
-) -> Result<(Pack, String, String, String)> {
+) -> Result<(Pack, String, String, packs::SubmitLink)> {
     let lib = app.view.session.library();
     let category_ids: Vec<String> = params
         .get("category_ids")
@@ -672,8 +672,8 @@ pub(super) fn build_export_pack(
         return Err("生成的语录包超过 1 MiB 大小上限，请减少部分消息后重试。".into());
     }
     let share_intro = pack.share_intro();
-    let submit_url = packs::build_submit_url(&pack);
-    Ok((pack, pack_json, share_intro, submit_url))
+    let submit_link = packs::build_submit_link(&pack);
+    Ok((pack, pack_json, share_intro, submit_link))
 }
 
 fn current_utc_date() -> String {

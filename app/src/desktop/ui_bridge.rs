@@ -1789,14 +1789,15 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
                 return err("只读预览模式不支持导出语录包");
             }
             match packs_bridge::build_export_pack(app, params) {
-                Ok((pack, pack_json, share_intro, submit_url)) => ok(json!({
+                Ok((pack, pack_json, share_intro, submit_link)) => ok(json!({
                     "meta": pack.meta,
                     "category_count": pack.categories.len(),
                     "message_count": pack.message_count(),
                     "size_bytes": pack_json.len(),
                     "pack_json": pack_json,
                     "share_intro": share_intro,
-                    "submit_url": submit_url,
+                    "submit_url": submit_link.url,
+                    "submit_prefilled": submit_link.prefilled_json,
                 })),
                 Err(e) => err(&e.to_string()),
             }
@@ -1888,7 +1889,7 @@ pub(super) fn dispatch(hwnd: HWND) {
             let response = match built {
                 None => json!({"ok": false, "error": "窗口不可用"}),
                 Some(Err(e)) => json!({"ok": false, "error": e.to_string()}),
-                Some(Ok((pack, pack_json, share_intro, submit_url))) => {
+                Some(Ok((pack, pack_json, share_intro, submit_link))) => {
                     let suggested = format!("{}.vttpack.json", pack.meta.id);
                     let picked = management::choose_pack(hwnd, true, Some(&suggested));
                     access(|app| app.modal = false);
@@ -1907,7 +1908,8 @@ pub(super) fn dispatch(hwnd: HWND) {
                                 "size_bytes": pack_json.len(),
                                 "pack_json": pack_json,
                                 "share_intro": share_intro,
-                                "submit_url": submit_url,
+                                "submit_url": submit_link.url,
+                                "submit_prefilled": submit_link.prefilled_json,
                             }))
                         })
                         .map(|res| match res {

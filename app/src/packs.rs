@@ -308,16 +308,32 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
-pub fn build_submit_url(pack: &Pack) -> String {
+pub const MAX_SUBMIT_URL_LEN: usize = 5600;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubmitLink {
+    pub url: String,
+    pub prefilled_json: bool,
+}
+
+fn push_query_param(url: &mut String, key: &str, value: &str) {
+    let sep = if url.contains('?') { '&' } else { '?' };
+    url.push(sep);
+    url.push_str(key);
+    url.push('=');
+    url.push_str(&percent_encode(value));
+}
+
+pub fn build_submit_link(pack: &Pack) -> SubmitLink {
     let title = format!("[语录包投稿] {}", pack.meta.name);
     let tags = pack.meta.tags.join(", ");
-    let intro = pack.share_intro();
     let pack_id = if pack.meta.author.eq_ignore_ascii_case(OWNER) {
         pack.meta.id.as_str()
     } else {
         ""
     };
-    let params = [
+    let mut url = String::from(SUBMIT_ISSUE_PREFIX);
+    for (k, v) in [
         ("template", "submit-pack.yml"),
         ("title", title.as_str()),
         ("pack_id", pack_id),
@@ -325,14 +341,33 @@ pub fn build_submit_url(pack: &Pack) -> String {
         ("author", pack.meta.author.as_str()),
         ("tags", tags.as_str()),
         ("description", pack.meta.description.as_str()),
-        ("share_intro", intro.as_str()),
-    ];
-    let query = params
-        .iter()
-        .map(|(k, v)| format!("{k}={}", percent_encode(v)))
-        .collect::<Vec<_>>()
-        .join("&");
-    format!("{SUBMIT_ISSUE_PREFIX}?{query}")
+    ] {
+        push_query_param(&mut url, k, v);
+    }
+
+    let intro = pack.share_intro();
+    let encoded_intro = percent_encode(&intro);
+    if url.len() + "&share_intro=".len() + encoded_intro.len() <= MAX_SUBMIT_URL_LEN {
+        url.push_str("&share_intro=");
+        url.push_str(&encoded_intro);
+    }
+
+    if let Ok(compact_json) = serde_json::to_string(pack) {
+        let encoded_json = percent_encode(&compact_json);
+        if url.len() + "&pack_json=".len() + encoded_json.len() <= MAX_SUBMIT_URL_LEN {
+            url.push_str("&pack_json=");
+            url.push_str(&encoded_json);
+            return SubmitLink {
+                url,
+                prefilled_json: true,
+            };
+        }
+    }
+
+    SubmitLink {
+        url,
+        prefilled_json: false,
+    }
 }
 
 pub fn is_trusted_submit_url(url: &str) -> bool {
@@ -409,15 +444,29 @@ mod tests {
     }
 
     #[test]
-    fn submit_url_is_trusted_and_encoded() {
-        let url = build_submit_url(&demo_pack());
-        assert!(is_trusted_submit_url(&url));
-        assert!(url.contains("template=submit-pack.yml"));
-        assert!(url.contains("pack_id=gentle-comeback"));
+    fn submit_url_is_trusted_and_prefills_small_packs_only() {
+        let small = build_submit_link(&demo_pack());
+        assert!(is_trusted_submit_url(&small.url));
+        assert!(small.prefilled_json);
+        assert!(small.url.contains("template=submit-pack.yml"));
+        assert!(small.url.contains("pack_id=gentle-comeback"));
+        assert!(small.url.contains("&pack_json="));
+
         let mut other = demo_pack();
         other.meta.author = "OtherPlayer".into();
-        let other_url = build_submit_url(&other);
-        assert!(other_url.contains("pack_id=&"));
+        let other_link = build_submit_link(&other);
+        assert!(other_link.url.contains("pack_id=&"));
+        assert!(other_link.prefilled_json);
+
+        let mut large = demo_pack();
+        large.categories[0].messages = (1..=60)
+            .map(|i| format!("这是一条用于测试大语录包降级剪贴板粘贴指引的中文消息第{i}条"))
+            .collect();
+        let large_link = build_submit_link(&large);
+        assert!(is_trusted_submit_url(&large_link.url));
+        assert!(!large_link.prefilled_json);
+        assert!(!large_link.url.contains("&pack_json="));
+
         assert!(!is_trusted_submit_url("https://example.com/phish"));
     }
 }
