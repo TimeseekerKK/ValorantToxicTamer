@@ -358,9 +358,14 @@
     }
     const res = exportResult ?? (await generateExportPreview());
     if (!res) return;
+    if (res.submit_too_large) {
+      exportError = `当前语录包共 ${res.message_count} 条（压缩后 ${res.submit_chars} 字符），超过 GitHub Discussions 单帖 65,536 字符上限。建议拆分为多个较小语录包投稿，或直接导出 .vttpack.json 文件本地分享。`;
+      return;
+    }
+    const pastePayload = res.compact_json || res.pack_json;
     if (res.submit_prefilled) {
       try {
-        await navigator.clipboard.writeText(res.pack_json);
+        await navigator.clipboard.writeText(pastePayload);
       } catch {
         // Prefilled in URL already; clipboard copy is best-effort backup.
       }
@@ -373,10 +378,10 @@
       return;
     }
 
-    // Large pack: copy JSON first and open a clear 2-step paste guide before launching browser.
+    // Large pack: copy compact JSON first and open a clear 2-step paste guide before launching browser.
     submitOpened = false;
     try {
-      await navigator.clipboard.writeText(res.pack_json);
+      await navigator.clipboard.writeText(pastePayload);
       submitCopied = true;
     } catch {
       submitCopied = false;
@@ -386,8 +391,9 @@
 
   async function confirmLargePackSubmit() {
     if (!submitGuide) return;
+    const pastePayload = submitGuide.compact_json || submitGuide.pack_json;
     try {
-      await navigator.clipboard.writeText(submitGuide.pack_json);
+      await navigator.clipboard.writeText(pastePayload);
       submitCopied = true;
     } catch {
       submitCopied = false;
@@ -1122,7 +1128,8 @@
               <button
                 type="button"
                 onclick={() => {
-                  void copyText(submitGuide!.pack_json, '语录包内容').then(() => {
+                  const payload = submitGuide!.compact_json || submitGuide!.pack_json;
+                  void copyText(payload, '紧凑语录包 JSON').then(() => {
                     submitCopied = true;
                   });
                 }}

@@ -310,11 +310,14 @@ fn percent_encode(input: &str) -> String {
 }
 
 pub const MAX_SUBMIT_URL_LEN: usize = 5600;
+pub const MAX_DISCUSSION_JSON_CHARS: usize = 60_000;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SubmitLink {
     pub url: String,
     pub prefilled_json: bool,
+    pub too_large: bool,
+    pub compact_chars: usize,
 }
 
 fn push_query_param(url: &mut String, key: &str, value: &str) {
@@ -375,7 +378,11 @@ pub fn build_submit_link(pack: &Pack, agreed_compliance: bool, agreed_license: b
     push_query_param(&mut base, "category", SUBMIT_DISCUSSION_CATEGORY);
     push_query_param(&mut base, "title", &title);
 
-    if let Ok(compact_json) = serde_json::to_string(pack) {
+    let compact_json = serde_json::to_string(pack).unwrap_or_default();
+    let compact_chars = compact_json.chars().count();
+    let too_large = compact_chars > MAX_DISCUSSION_JSON_CHARS;
+
+    if !compact_json.is_empty() && !too_large {
         for include_intro in [true, false] {
             let body = build_discussion_body(
                 pack,
@@ -392,6 +399,8 @@ pub fn build_submit_link(pack: &Pack, agreed_compliance: bool, agreed_license: b
                 return SubmitLink {
                     url,
                     prefilled_json: true,
+                    too_large: false,
+                    compact_chars,
                 };
             }
         }
@@ -414,6 +423,8 @@ pub fn build_submit_link(pack: &Pack, agreed_compliance: bool, agreed_license: b
             return SubmitLink {
                 url,
                 prefilled_json: false,
+                too_large,
+                compact_chars,
             };
         }
     }
@@ -421,6 +432,8 @@ pub fn build_submit_link(pack: &Pack, agreed_compliance: bool, agreed_license: b
     SubmitLink {
         url: base,
         prefilled_json: false,
+        too_large,
+        compact_chars,
     }
 }
 
@@ -524,11 +537,96 @@ mod tests {
         let large_link = build_submit_link(&large, true, true);
         assert!(is_trusted_submit_url(&large_link.url));
         assert!(!large_link.prefilled_json);
+        assert!(!large_link.too_large);
         assert!(large_link.url.contains("&body="));
+
+        let mut huge = demo_pack();
+        huge.categories[0].messages = (1..=1900)
+            .map(|i| {
+                format!(
+                    "这是一条超过讨论区正文上限的超长测试消息内容示例编号{i:04}用于校验上限提醒文案"
+                )
+            })
+            .collect();
+        let huge_link = build_submit_link(&huge, true, true);
+        assert!(!huge_link.prefilled_json);
+        assert!(huge_link.too_large);
+        assert!(huge_link.compact_chars > MAX_DISCUSSION_JSON_CHARS);
 
         assert!(!is_trusted_submit_url("https://example.com/phish"));
         assert!(!is_trusted_submit_url(
             "https://github.com/TimeseekerKK/ValorantToxicTamer-Packs/issues/new"
         ));
+    }
+
+    #[test]
+    #[ignore = "live end-to-end check against public GitHub Pages"]
+    fn live_public_download_preview_and_merge_import() {
+        let cancel = Cancel::new(false);
+        let index = fetch_index(&cancel).expect("fetch live index.json");
+        assert!(
+            index.packs.len() >= 5,
+            "expected at least 5 live packs including newly approved pack, got {}",
+            index.packs.len()
+        );
+        let entry = index
+            .packs
+            .iter()
+            .find(|p| p.id == "top-001")
+            .expect("newly approved pack top-001 should appear in live index.json");
+        let pack = fetch_pack(entry, &cancel).expect("download and SHA-256 verify top-001");
+        assert_eq!(pack.meta.name, "珍藏版中指字符");
+        assert_eq!(pack.message_count(), 10);
+
+        // Simulate another user who already has existing personal messages.
+        let dir = tempfile::tempdir().unwrap();
+        let lib_path = dir.path().join("messages.json");
+        let mut store = vtt_storage::Store::open(&lib_path).unwrap();
+        store
+            .commit(vtt_core::Change::Append(
+                vtt_core::UNCATEGORIZED.into(),
+                vec!["我原本的个人语录".into()],
+            ))
+            .unwrap();
+
+        let analysis = pack.analyze(store.session().library());
+        assert_eq!(analysis.total_messages, 10);
+        assert_eq!(analysis.duplicate_messages, 0);
+
+        let mut seq = 0usize;
+        let plan = pack
+            .plan_import(
+                store.session().library(),
+                &vtt_core::PackImportOptions {
+                    selected_categories: vec![],
+                    conflict: vtt_core::ConflictStrategy::Merge,
+                    skip_duplicates: true,
+                },
+                || {
+                    seq += 1;
+                    format!("user-b-cat-{seq}")
+                },
+            )
+            .unwrap();
+        let snapshot = store
+            .commit(vtt_core::Change::ImportPack {
+                categories: plan.new_categories,
+                messages: plan.messages,
+            })
+            .unwrap()
+            .expect("should create pre-import snapshot");
+        assert!(
+            snapshot
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("messages.before-import-pack-")
+        );
+        assert_eq!(store.session().library().messages.len(), 11);
+        assert_eq!(
+            store.session().library().messages[0].text,
+            "我原本的个人语录"
+        );
+        assert_eq!(store.session().count("user-b-cat-1"), 10);
     }
 }
