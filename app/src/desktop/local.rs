@@ -107,6 +107,7 @@ impl Desktop {
         let local = self.local.as_mut().ok_or("只读模式")?;
         let restore = matches!(change, Change::Restore(_));
         let clear = matches!(change, Change::Clear(_));
+        let import_pack = matches!(change, Change::ImportPack { .. });
         let focus = match &change {
             Change::Replace(row, _) | Change::Swap(_, row) => Some(*row),
             Change::Append(_, texts) if texts.len() == 1 => {
@@ -130,6 +131,8 @@ impl Desktop {
             "内容未变化"
         } else if restore && snapshot.is_some() {
             "已恢复消息库，原库快照已保存在 data。"
+        } else if import_pack && snapshot.is_some() {
+            "已合并导入语录包，原库快照已保存在 data。"
         } else if clear && snapshot.is_some() {
             if self.view.session.progress().is_none() && !self.view.session.selected().is_empty() {
                 "已清空，原库快照已保存在 data。当前发送类别不可用，请重新选择。"

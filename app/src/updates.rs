@@ -77,7 +77,7 @@ struct Channels {
     // The beta key is mandatory, but a JSON null means no beta is available.
     beta: serde_json::Value,
 }
-#[derive(Deserialize, Serialize, Debug)]
+#[derive(Clone, Deserialize, Serialize, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Release {
     pub version: String,
@@ -144,6 +144,9 @@ impl Release {
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub fn downgrade(current: &str, target: &str) -> Result<bool> {
     Ok(Version::parse(target, true)? < Version::parse(current, false)?)
+}
+pub fn is_newer(current: &str, target: &str) -> Result<bool> {
+    Ok(Version::parse(target, true)? > Version::parse(current, false)?)
 }
 pub const FEED: &str = "https://timeseekerkk.github.io/ValorantToxicTamer/updates.json";
 pub type Cancel = std::sync::atomic::AtomicBool;
@@ -241,6 +244,12 @@ mod tests {
         assert!(downgrade("3.0.0-beta.1", "v2.2.0").unwrap());
         assert!(downgrade("2.1.0-beta.2", "v2.0.0").unwrap());
         assert!(!downgrade("2.0.0-beta.2", "v2.0.0").unwrap());
+        assert!(!is_newer("3.4.0-beta.3", "v3.3.0").unwrap());
+        assert!(!is_newer("3.4.0-beta.3", "v3.4.0-beta.3").unwrap());
+        assert!(is_newer("3.4.0-beta.3", "v3.4.0-beta.4").unwrap());
+        assert!(is_newer("3.4.0-beta.3", "v3.4.0").unwrap());
+        assert!(is_newer("3.3.0", "v3.4.0-beta.4").unwrap());
+        assert!(!is_newer("3.4.0", "v3.4.0-beta.99").unwrap());
         let manifest=json!({"schema":1,"channels":{"stable":release("v2.0.0"),"beta":release("v2.1.0-beta.10")}}).to_string();
         let pick = |current, channel| {
             select(manifest.as_bytes(), current, channel)

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
   import {
+    Compass,
     FolderOpen,
     SlidersHorizontal,
     Cpu,
@@ -21,11 +22,14 @@
     clearLabel: string;
     clearCount: number;
     mcpActive: boolean;
+    updateAvailable?: boolean;
+    updateVersion?: string | null;
     onFilterChange: (id: string) => void;
     onOpenCategories: () => void;
     onOpenWheelPresets: () => void;
     onOpenMcp: () => void;
     onOpenSettings: () => void;
+    onOpenPacks: () => void;
     onOpenImportTxt: () => void;
     onOpenClear: () => void;
     onOpenNative: (target: string) => void;
@@ -40,17 +44,27 @@
     clearLabel,
     clearCount,
     mcpActive,
+    updateAvailable = false,
+    updateVersion = null,
     onFilterChange,
     onOpenCategories,
     onOpenWheelPresets,
     onOpenMcp,
     onOpenSettings,
+    onOpenPacks,
     onOpenImportTxt,
     onOpenClear,
     onOpenNative,
   }: Props = $props();
 
   let fileMenuOpen = $state(false);
+  let settingsTitle = $derived(
+    updateAvailable
+      ? updateVersion
+        ? `软件设置（发现新版本 ${updateVersion}）`
+        : '软件设置（有新更新）'
+      : '软件设置',
+  );
 </script>
 
 <svelte:window
@@ -94,6 +108,16 @@
 
     {#if local}
       <div class="flex flex-col items-center gap-1 border-t border-hairline pt-2.5">
+        <button
+          type="button"
+          onclick={onOpenPacks}
+          class="flex h-8 w-8 items-center justify-center rounded-[5px] text-valorant/90 transition-colors hover:bg-valorant/12 hover:text-valorant"
+          title="语录广场（下载 / 分享）"
+          aria-label="语录广场（下载 / 分享）"
+        >
+          <Compass class="h-4 w-4" />
+        </button>
+
         <div class="relative" data-file-menu>
           <button
             type="button"
@@ -167,11 +191,17 @@
         <button
           type="button"
           onclick={onOpenSettings}
-          class="flex h-8 w-8 items-center justify-center rounded-[5px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
-          title="软件设置"
-          aria-label="软件设置"
+          class="relative flex h-8 w-8 items-center justify-center rounded-[5px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+          title={settingsTitle}
+          aria-label={settingsTitle}
         >
           <Settings class="h-4 w-4" />
+          {#if updateAvailable}
+            <span
+              class="pointer-events-none absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-valorant ring-2 ring-canvas"
+              aria-hidden="true"
+            ></span>
+          {/if}
         </button>
 
         <div class="my-0.5 w-6 border-t border-hairline"></div>
@@ -251,6 +281,21 @@
 
     {#if local}
       <div class="space-y-0.5 border-t border-hairline bg-canvas/80 p-2.5">
+        <button
+          type="button"
+          onclick={onOpenPacks}
+          class="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-valorant/10 hover:text-valorant"
+          title="浏览社区精选语录包或打包分享"
+        >
+          <span class="flex items-center gap-2">
+            <Compass class="h-3.5 w-3.5 text-valorant" />
+            <span>语录广场</span>
+          </span>
+          <span class="rounded-[2px] bg-valorant/12 px-1.5 py-0.5 text-[9.5px] font-semibold text-valorant">
+            分享
+          </span>
+        </button>
+
         <div class="relative" data-file-menu>
           <button
             type="button"
@@ -331,10 +376,17 @@
         <button
           type="button"
           onclick={onOpenSettings}
-          class="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-xs text-ink-soft transition-colors hover:bg-surface/75 hover:text-ink"
+          class="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-xs text-ink-soft transition-colors hover:bg-surface/75 hover:text-ink"
+          title={settingsTitle}
+          aria-label={settingsTitle}
         >
-          <Settings class="h-3.5 w-3.5 text-muted" />
-          <span>软件设置</span>
+          <span class="flex items-center gap-2">
+            <Settings class="h-3.5 w-3.5 text-muted" />
+            <span>软件设置</span>
+          </span>
+          {#if updateAvailable}
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-valorant" aria-hidden="true"></span>
+          {/if}
         </button>
 
         <div class="my-1 border-t border-hairline"></div>

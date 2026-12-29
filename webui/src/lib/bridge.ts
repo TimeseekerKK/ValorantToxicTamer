@@ -100,7 +100,7 @@ let mockMcp: McpState = {
   history: '[演示模式] 尚未产生本机 MCP 调用记录。',
 };
 
-const MOCK_VERSION = '3.3.0';
+const MOCK_VERSION = '3.4.0-beta.4';
 const MOCK_FEED = 'https://timeseekerkk.github.io/ValorantToxicTamer/updates.json';
 
 function buildMockSnapshot(): Snapshot {
@@ -115,6 +115,8 @@ function buildMockSnapshot(): Snapshot {
     paused: mockPaused,
     busy: false,
     mcp_active: mockMcp.active,
+    update_available: false,
+    update_version: null,
     keys: `队伍 ${mockSettings.team_hotkey}  /  全体 ${mockSettings.all_hotkey}`,
     status: '浏览器预览模式（未连接桌面守护进程）',
     font_size: mockSettings.font_size,
@@ -309,7 +311,7 @@ async function mockRpc<T>(method: string, params: Record<string, unknown>): Prom
       invalid_prefs: false,
       busy: false,
       phase: 'idle',
-      message: '点击「检查更新」后才会联网。（演示模式）',
+      message: '启动时自动检查一次当前渠道更新，也可随时手动重新检查。（演示模式）',
       received: 0,
       expected: 0,
       available: null,

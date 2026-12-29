@@ -28,6 +28,8 @@ export interface Snapshot {
   paused: boolean;
   busy: boolean;
   mcp_active: boolean;
+  update_available: boolean;
+  update_version: string | null;
   keys: string;
   status: string;
   font_size: number;
@@ -141,4 +143,99 @@ export interface DaemonEvent {
   search?: boolean;
   panel?: string;
   maximized?: boolean;
+}
+
+export interface PackMeta {
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  tags: string[];
+  pack_version: string;
+  updated_at: string;
+  license: string;
+}
+
+export interface PackIndexItem {
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  tags: string[];
+  pack_version: string;
+  updated_at: string;
+  category_count: number;
+  message_count: number;
+  category_names: string[];
+  sample_messages: string[];
+  size: number;
+}
+
+export interface PackCategorySummary {
+  index: number;
+  name: string;
+  message_count: number;
+  conflict: boolean;
+  existing_count: number;
+  duplicate_count: number;
+}
+
+export interface PackPreviewState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  source?: 'online' | 'local';
+  label?: string;
+  stale?: boolean;
+  error?: string;
+  meta?: PackMeta;
+  recommended_wheel?: string[];
+  categories?: PackCategorySummary[];
+  total_messages?: number;
+  duplicate_messages?: number;
+  share_intro?: string;
+}
+
+export interface PacksHubState {
+  index_url: string;
+  repository: string;
+  preset_tags: string[];
+  index_status: 'idle' | 'loading' | 'ready' | 'error';
+  index_error: string | null;
+  generated_at: string;
+  packs: PackIndexItem[];
+  preview: PackPreviewState;
+}
+
+export interface PackPreviewRowItem {
+  row: number;
+  category_index: number;
+  category_name: string;
+  text: string;
+  duplicate: boolean;
+}
+
+export interface PackPreviewPage {
+  total: number;
+  offset: number;
+  limit: number;
+  items: PackPreviewRowItem[];
+}
+
+export interface PackExportResult {
+  cancelled?: boolean;
+  path?: string;
+  meta: PackMeta;
+  category_count: number;
+  message_count: number;
+  size_bytes: number;
+  pack_json: string;
+  share_intro: string;
+  submit_url: string;
+}
+
+export interface PackImportReport {
+  added_messages: number;
+  new_categories: number;
+  skipped_duplicates: number;
+  first_category_id: string | null;
+  wheel_applied: boolean;
 }

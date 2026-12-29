@@ -22,6 +22,7 @@
   import WheelPresetsDrawer from './lib/components/WheelPresetsDrawer.svelte';
   import McpDrawer from './lib/components/McpDrawer.svelte';
   import ImportTxtDrawer from './lib/components/ImportTxtDrawer.svelte';
+  import PackHubDrawer from './lib/components/PackHubDrawer.svelte';
   import UpdateDrawer from './lib/components/UpdateDrawer.svelte';
   import ConfirmModal from './lib/components/ConfirmModal.svelte';
   import ClearConfirmModal from './lib/components/ClearConfirmModal.svelte';
@@ -51,6 +52,7 @@
   let wheelDrawerOpen = $state(false);
   let mcpDrawerOpen = $state(false);
   let importDrawerOpen = $state(false);
+  let packsDrawerOpen = $state(false);
   let updateDrawerOpen = $state(false);
   let clearModalOpen = $state(false);
   let deleteTarget = $state<(DeleteTarget & { revision: number | null }) | null>(null);
@@ -74,6 +76,7 @@
       wheelDrawerOpen ||
       mcpDrawerOpen ||
       importDrawerOpen ||
+      packsDrawerOpen ||
       updateDrawerOpen ||
       clearModalOpen ||
       deleteTarget !== null,
@@ -139,6 +142,10 @@
       importDrawerOpen = false;
       return true;
     }
+    if (packsDrawerOpen) {
+      packsDrawerOpen = false;
+      return true;
+    }
     if (mcpDrawerOpen) {
       mcpDrawerOpen = false;
       return true;
@@ -170,13 +177,16 @@
     return err instanceof Error ? err.message : String(err);
   }
 
-  function openPanel(panel: 'settings' | 'wheel' | 'mcp' | 'categories' | 'import' | 'update') {
+  function openPanel(
+    panel: 'settings' | 'wheel' | 'mcp' | 'categories' | 'import' | 'packs' | 'update',
+  ) {
     msgDrawerOpen = false;
     catDrawerOpen = panel === 'categories';
     settingsDrawerOpen = panel === 'settings';
     wheelDrawerOpen = panel === 'wheel';
     mcpDrawerOpen = panel === 'mcp';
     importDrawerOpen = panel === 'import';
+    packsDrawerOpen = panel === 'packs';
     updateDrawerOpen = panel === 'update';
   }
 
@@ -328,11 +338,13 @@
 
 <div class="flex h-full w-full flex-col overflow-hidden border border-hairline-strong bg-canvas text-ink">
   <TitleBar
-    version={snap?.version ?? '3.3.0'}
+    version={snap?.version ?? '3.4.0-beta.4'}
     local={snap?.local ?? false}
     hasTray={snap?.has_tray ?? false}
     enabled={snap?.enabled ?? false}
     paused={snap?.paused ?? false}
+    updateAvailable={snap?.update_available ?? false}
+    updateVersion={snap?.update_version ?? null}
     {maximized}
     sidebarOpen={sidebarEffectiveOpen}
     {themeMode}
@@ -354,11 +366,14 @@
         clearLabel={snap.clear_label}
         clearCount={snap.clear_count}
         mcpActive={snap.mcp_active}
+        updateAvailable={snap.update_available}
+        updateVersion={snap.update_version}
         onFilterChange={(f) => void handleFilterChange(f)}
         onOpenCategories={() => openPanel('categories')}
         onOpenWheelPresets={() => openPanel('wheel')}
         onOpenMcp={() => openPanel('mcp')}
         onOpenSettings={() => openPanel('settings')}
+        onOpenPacks={() => openPanel('packs')}
         onOpenImportTxt={() => openPanel('import')}
         onOpenClear={() => (clearModalOpen = true)}
         onOpenNative={(target) => void openNative(target)}
@@ -385,6 +400,7 @@
           wheelDrawerOpen = false;
           mcpDrawerOpen = false;
           importDrawerOpen = false;
+          packsDrawerOpen = false;
           updateDrawerOpen = false;
           editingItem = null;
           editingRevision = null;
@@ -396,6 +412,7 @@
           wheelDrawerOpen = false;
           mcpDrawerOpen = false;
           importDrawerOpen = false;
+          packsDrawerOpen = false;
           updateDrawerOpen = false;
           editingItem = item;
           editingRevision = snap?.revision ?? null;
@@ -482,6 +499,8 @@
     <SettingsDrawer
       open={settingsDrawerOpen}
       version={snap.version}
+      updateAvailable={snap.update_available}
+      updateVersion={snap.update_version}
       {themeMode}
       onThemeChange={setThemeMode}
       onClose={() => (settingsDrawerOpen = false)}
@@ -518,6 +537,27 @@
         await loadSnapshot();
         pushToast('success', 'TXT 消息已追加');
       }}
+    />
+
+    <PackHubDrawer
+      open={packsDrawerOpen}
+      categories={snap.categories}
+      onBusyChange={(b) => (overlayBusy = b)}
+      onClose={() => (packsDrawerOpen = false)}
+      onImported={(nextSnap, report, packName) => {
+        snap = nextSnap;
+        filter = nextSnap.filter;
+        query = nextSnap.query;
+        const suffix = report.wheel_applied ? '，已应用推荐轮盘' : '';
+        pushToast(
+          'success',
+          `已导入「${packName}」：新增 ${report.added_messages} 条（新建 ${report.new_categories} 类，跳过 ${report.skipped_duplicates} 条重复${suffix}）`,
+        );
+        if (report.first_category_id) {
+          void applyViewScope(report.first_category_id, '');
+        }
+      }}
+      onToast={(kind, text) => pushToast(kind, text)}
     />
 
     <UpdateDrawer

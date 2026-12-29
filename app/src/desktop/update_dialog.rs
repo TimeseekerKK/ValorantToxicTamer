@@ -136,7 +136,10 @@ impl State {
         label(dialog, 90, hint)?;
         let info = match backup {
             Some(path) => format!("已修复设置，原文件已备份到 {}", path.display()),
-            None => format!("点击「检查更新」后才会联网。\r\n{}", updates::FEED),
+            None => format!(
+                "启动时自动检查一次当前渠道更新，也可随时手动重新检查。\r\n{}",
+                updates::FEED
+            ),
         };
         label(dialog, 10, &info)?;
         self.buttons(dialog)
@@ -166,6 +169,7 @@ impl State {
             }
         };
         log("更新设置已保存");
+        access(|app| app.update_notice.clear());
         self.available = None;
         self.verified = None;
         self.intro(dialog, backup.as_deref())
@@ -277,7 +281,11 @@ impl State {
             Err(_) => "检查或下载失败",
         });
         let text = match result {
-            Ok(Outcome::Checked(None)) => "当前渠道没有可用更新。".to_owned(),
+            Ok(Outcome::Checked(None)) => {
+                let channel = self.preferences.channel;
+                access(|app| app.update_notice.record(channel, None));
+                "当前渠道没有可用更新。".to_owned()
+            }
             Ok(Outcome::Checked(Some(r))) => {
                 let details = format!(
                     "{}可用版本 {}（{} 字节）\r\n{}\r\n{}",
@@ -287,6 +295,8 @@ impl State {
                     r.url,
                     r.digest
                 );
+                let channel = self.preferences.channel;
+                access(|app| app.update_notice.record(channel, Some(&r)));
                 self.available = Some(r);
                 details
             }

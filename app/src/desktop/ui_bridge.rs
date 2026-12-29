@@ -506,7 +506,7 @@ impl WebUpdate {
         if preferences.invalid {
             app.journal.event("update", "更新设置读取失败，暂用正式版");
         }
-        Ok(Self {
+        let mut st = Self {
             preferences,
             worker: None,
             cancel: Arc::new(crate::updates::Cancel::default()),
@@ -515,8 +515,32 @@ impl WebUpdate {
             available: None,
             verified: None,
             phase: "idle",
-            message: format!("点击「检查更新」后才会联网。\n{}", crate::updates::FEED),
-        })
+            message: format!(
+                "启动时自动检查一次当前渠道更新，也可随时手动重新检查。\n{}",
+                crate::updates::FEED
+            ),
+        };
+        st.sync_from_notice(&app.update_notice);
+        Ok(st)
+    }
+
+    pub(super) fn is_busy(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    pub(super) fn sync_from_notice(&mut self, notice: &UpdateNotice) {
+        if self.worker.is_some()
+            || self.phase != "idle"
+            || self.available.is_some()
+            || self.verified.is_some()
+        {
+            return;
+        }
+        if let Some(release) = notice.available_for(self.preferences.channel) {
+            self.phase = "available";
+            self.message = format!("发现可用版本 {}（{} 字节）", release.version, release.size);
+            self.available = Some(release.clone());
+        }
     }
 
     fn poll(&mut self, app: &mut Desktop) {
@@ -544,11 +568,19 @@ impl WebUpdate {
             Ok(WebUpdateOutcome::Checked(None)) => {
                 self.phase = "up_to_date";
                 self.message = "当前渠道没有可用更新。".to_owned();
+                app.update_notice.record(self.preferences.channel, None);
+                if let Some(ui) = &app.ui {
+                    ui.notify_changed();
+                }
             }
             Ok(WebUpdateOutcome::Checked(Some(r))) => {
                 self.phase = "available";
                 self.message = format!("发现可用版本 {}（{} 字节）", r.version, r.size);
+                app.update_notice.record(self.preferences.channel, Some(&r));
                 self.available = Some(r);
+                if let Some(ui) = &app.ui {
+                    ui.notify_changed();
+                }
             }
             Ok(WebUpdateOutcome::Verified(p)) => {
                 self.phase = "verified";
@@ -692,6 +724,8 @@ pub(super) fn build_snapshot(app: &Desktop) -> Value {
         "paused": view.paused,
         "busy": app.sender.busy(),
         "mcp_active": app.mcp.is_some(),
+        "update_available": app.update_notice.has_update(),
+        "update_version": app.update_notice.version(),
         "keys": view.keys,
         "status": view.status,
         "font_size": view.font_size,
@@ -882,6 +916,7 @@ fn blocks_when_modal(method: &str) -> bool {
             | "mcp_rotate"
             | "clear_messages"
             | "import_txt_commit"
+            | "packs_import_commit"
             | "update_install"
             | "open_native"
     )
@@ -1478,6 +1513,7 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             }
             let mut st = app.webui_update.take().expect("update initialized");
             st.poll(app);
+            st.sync_from_notice(&app.update_notice);
             let payload = st.to_json();
             app.webui_update = Some(st);
             ok(payload)
@@ -1510,6 +1546,7 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
                 match st.preferences.save(&dir, channel) {
                     Ok(backup) => {
                         app.journal.event("update", "更新设置已保存");
+                        app.update_notice.clear();
                         st.available = None;
                         st.verified = None;
                         st.phase = "idle";
@@ -1517,6 +1554,9 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
                             Some(p) => format!("已修复设置，原文件已备份到 {}", p.display()),
                             None => format!("已切换更新渠道。\n{}", crate::updates::FEED),
                         };
+                        if let Some(ui) = &app.ui {
+                            ui.notify_changed();
+                        }
                     }
                     Err(e) => {
                         app.journal.event("update", "更新设置保存失败");
@@ -1533,6 +1573,7 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             if let Err(e) = ensure_web_update(app) {
                 return err(&e.to_string());
             }
+            app.update_notice.suppress_auto_check();
             let st = app.webui_update.as_mut().expect("update initialized");
             if st.worker.is_some() {
                 return err("已有更新任务正在进行");
@@ -1614,6 +1655,152 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             app.update = Some(package);
             ok(json!({"installing": true}))
         }
+        "packs_state" => {
+            if !app.view.local {
+                return err("只读预览模式不支持语录广场");
+            }
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            st.poll(app);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            ok(payload)
+        }
+        "packs_fetch_index" => {
+            if !app.view.local {
+                return err("只读预览模式不支持语录广场");
+            }
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            let res = st.start_fetch_index(app);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            match res {
+                Ok(()) => ok(payload),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_preview_online" => {
+            if !app.view.local {
+                return err("只读预览模式不支持语录广场");
+            }
+            let Some(id) = params.get("id").and_then(Value::as_str) else {
+                return err("缺少语录包 ID");
+            };
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            st.poll(app);
+            let res = st.start_preview_online(app, id);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            match res {
+                Ok(()) => ok(payload),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_preview_local_text" => {
+            if !app.view.local {
+                return err("只读预览模式不支持导入语录包");
+            }
+            let filename = params
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("local.vttpack.json")
+                .to_owned();
+            let Some(content) = params.get("content").and_then(Value::as_str) else {
+                return err("缺少语录包内容");
+            };
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            let res = st.load_preview_local_text(app, filename, content);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            match res {
+                Ok(()) => ok(payload),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_preview_refresh" => {
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            st.refresh_preview_analysis(app);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            ok(payload)
+        }
+        "packs_preview_page" => {
+            let Some(st) = app.webui_packs.as_ref() else {
+                return err("当前没有可预览的语录包。");
+            };
+            let category_index = params
+                .get("category_index")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            let query = params.get("query").and_then(Value::as_str).unwrap_or("");
+            let only_new = params
+                .get("only_new")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(60) as usize;
+            match st.preview_page(category_index, query, only_new, offset, limit) {
+                Ok(page) => ok(page),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_preview_close" => {
+            if let Some(st) = app.webui_packs.as_mut() {
+                st.close_preview();
+            }
+            ok(json!({"closed": true}))
+        }
+        "packs_import_commit" => {
+            if !app.view.local {
+                return err("只读预览模式不支持导入语录包");
+            }
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            let res = st.commit_import(hwnd, app, params);
+            let state = st.state_json(app);
+            app.webui_packs = Some(st);
+            match res {
+                Ok(report) => ok(json!({
+                    "report": report,
+                    "state": state,
+                    "snapshot": build_snapshot(app),
+                })),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_build_export" => {
+            if !app.view.local {
+                return err("只读预览模式不支持导出语录包");
+            }
+            match packs_bridge::build_export_pack(app, params) {
+                Ok((pack, pack_json, share_intro, submit_url)) => ok(json!({
+                    "meta": pack.meta,
+                    "category_count": pack.categories.len(),
+                    "message_count": pack.message_count(),
+                    "size_bytes": pack_json.len(),
+                    "pack_json": pack_json,
+                    "share_intro": share_intro,
+                    "submit_url": submit_url,
+                })),
+                Err(e) => err(&e.to_string()),
+            }
+        }
         _ => err("未知指令"),
     }
 }
@@ -1633,6 +1820,104 @@ pub(super) fn dispatch(hwnd: HWND) {
             let response = match dialogs::open_folder(hwnd, logs) {
                 Ok(()) => json!({"ok": true, "result": {"opened": true}}),
                 Err(e) => json!({"ok": false, "error": e.to_string()}),
+            };
+            let _ = call.reply.send(response);
+            continue;
+        }
+        if call.method == "packs_open_submit" {
+            let url = call.params.get("url").and_then(Value::as_str).unwrap_or("");
+            let response = match dialogs::open_submit_url(hwnd, url) {
+                Ok(()) => json!({"ok": true, "result": {"opened": true}}),
+                Err(e) => json!({"ok": false, "error": e.to_string()}),
+            };
+            let _ = call.reply.send(response);
+            continue;
+        }
+        if call.method == "packs_preview_local_pick" {
+            let guard = access(|app| {
+                if !app.view.local {
+                    return Err("只读预览模式不支持导入语录包");
+                }
+                if app.modal || app.sender.busy() {
+                    return Err("当前有未完成的操作");
+                }
+                app.modal = true;
+                Ok(())
+            });
+            let response = match guard {
+                None => json!({"ok": false, "error": "窗口不可用"}),
+                Some(Err(msg)) => json!({"ok": false, "error": msg}),
+                Some(Ok(())) => {
+                    let picked = management::choose_pack(hwnd, false, None);
+                    access(|app| app.modal = false);
+                    match picked {
+                        Ok(None) => json!({"ok": true, "result": {"cancelled": true}}),
+                        Ok(Some(path)) => access(|app| {
+                            let mut st = app
+                                .webui_packs
+                                .take()
+                                .unwrap_or_else(packs_bridge::WebPacks::new);
+                            let res = st.start_preview_local_file(app, path);
+                            let state = st.state_json(app);
+                            app.webui_packs = Some(st);
+                            match res {
+                                Ok(()) => json!({"ok": true, "result": {"cancelled": false, "state": state}}),
+                                Err(e) => json!({"ok": false, "error": e.to_string()}),
+                            }
+                        })
+                        .unwrap_or_else(|| json!({"ok": false, "error": "窗口不可用"})),
+                        Err(e) => json!({"ok": false, "error": e.to_string()}),
+                    }
+                }
+            };
+            let _ = call.reply.send(response);
+            continue;
+        }
+        if call.method == "packs_export_save" {
+            let built = access(|app| -> Result<_> {
+                if !app.view.local {
+                    return Err("只读预览模式不支持导出语录包".into());
+                }
+                if app.modal || app.sender.busy() {
+                    return Err("当前有未完成的操作".into());
+                }
+                let result = packs_bridge::build_export_pack(app, &call.params)?;
+                app.modal = true;
+                Ok(result)
+            });
+            let response = match built {
+                None => json!({"ok": false, "error": "窗口不可用"}),
+                Some(Err(e)) => json!({"ok": false, "error": e.to_string()}),
+                Some(Ok((pack, pack_json, share_intro, submit_url))) => {
+                    let suggested = format!("{}.vttpack.json", pack.meta.id);
+                    let picked = management::choose_pack(hwnd, true, Some(&suggested));
+                    access(|app| app.modal = false);
+                    match picked {
+                        Ok(None) => json!({"ok": true, "result": {"cancelled": true}}),
+                        Ok(Some(path)) => access(|app| -> Result<Value> {
+                            management::validate_export_path(app, &path)?;
+                            vtt_storage::write_pack(&path, &pack)?;
+                            app.view.status = format!("已导出语录包到 {}", path.display());
+                            Ok(json!({
+                                "cancelled": false,
+                                "path": path.display().to_string(),
+                                "meta": pack.meta,
+                                "category_count": pack.categories.len(),
+                                "message_count": pack.message_count(),
+                                "size_bytes": pack_json.len(),
+                                "pack_json": pack_json,
+                                "share_intro": share_intro,
+                                "submit_url": submit_url,
+                            }))
+                        })
+                        .map(|res| match res {
+                            Ok(result) => json!({"ok": true, "result": result}),
+                            Err(e) => json!({"ok": false, "error": e.to_string()}),
+                        })
+                        .unwrap_or_else(|| json!({"ok": false, "error": "窗口不可用"})),
+                        Err(e) => json!({"ok": false, "error": e.to_string()}),
+                    }
+                }
             };
             let _ = call.reply.send(response);
             continue;
@@ -1709,6 +1994,7 @@ pub(super) fn dispatch(hwnd: HWND) {
                     | "mcp_rotate"
                     | "clear_messages"
                     | "import_txt_commit"
+                    | "packs_import_commit"
             );
             trigger_exit = call.method == "update_install"
                 && res.get("ok").and_then(Value::as_bool) == Some(true);
@@ -1823,11 +2109,157 @@ mod tests {
         assert!(blocks_when_modal("save_settings"));
         assert!(blocks_when_modal("update_install"));
         assert!(blocks_when_modal("delete_messages"));
+        assert!(blocks_when_modal("packs_import_commit"));
         assert!(blocks_when_modal("open_native"));
+        assert!(!blocks_when_modal("packs_state"));
+        assert!(!blocks_when_modal("packs_preview_page"));
         assert!(!blocks_when_modal("get_snapshot"));
         assert!(!blocks_when_modal("query_page"));
         assert!(!blocks_when_modal("query_scope_rows"));
         assert!(!blocks_when_modal("set_view_scope"));
         assert!(!blocks_when_modal("get_settings"));
+    }
+
+    fn sample_release(tag: &str) -> crate::updates::Release {
+        crate::updates::Release {
+            version: tag.to_owned(),
+            url: format!(
+                "https://github.com/TimeseekerKK/ValorantToxicTamer/releases/download/{tag}/ValorantToxicTamer-Setup-{tag}.exe"
+            ),
+            size: 1024,
+            digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                .to_owned(),
+        }
+    }
+
+    #[test]
+    fn update_notice_tracks_newer_versions_and_ignores_downgrades() {
+        use vtt_storage::preferences::Channel;
+        let mut notice = UpdateNotice::default();
+        assert!(notice.should_auto_check());
+        assert!(!notice.has_update());
+        assert_eq!(notice.version(), None);
+
+        // Beta -> older stable downgrade must not trigger a red dot.
+        let older_stable = sample_release("v3.3.0");
+        notice.record_for_version(Channel::Stable, Some(&older_stable), "3.4.0-beta.3");
+        assert!(!notice.should_auto_check());
+        assert!(!notice.has_update());
+        assert_eq!(notice.version(), None);
+
+        // Beta -> same base stable is newer and triggers a red dot.
+        let same_base_stable = sample_release("v3.4.0");
+        notice.record_for_version(Channel::Stable, Some(&same_base_stable), "3.4.0-beta.3");
+        assert!(notice.has_update());
+        assert_eq!(notice.version(), Some("v3.4.0"));
+        assert!(notice.available_for(Channel::Stable).is_some());
+        assert!(notice.available_for(Channel::Beta).is_none());
+
+        // Switching channel clears the old red dot.
+        notice.clear();
+        assert!(!notice.has_update());
+        assert_eq!(notice.version(), None);
+        assert!(notice.available_for(Channel::Stable).is_none());
+
+        // Newer beta triggers red dot on beta channel only.
+        let newer_beta = sample_release("v3.4.0-beta.4");
+        notice.record_for_version(Channel::Beta, Some(&newer_beta), "3.4.0-beta.3");
+        assert!(notice.has_update());
+        assert_eq!(notice.version(), Some("v3.4.0-beta.4"));
+
+        // Suppressing auto check preserves existing notice.
+        notice.suppress_auto_check();
+        assert!(!notice.should_auto_check());
+        assert!(notice.has_update());
+    }
+
+    #[test]
+    fn update_notice_stale_generation_and_channel_mismatch_are_ignored() {
+        use vtt_storage::preferences::Channel;
+        let mut notice = UpdateNotice::default();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let stale_gen = notice.generation;
+        let newer = sample_release("v99.0.0");
+        tx.send((Channel::Beta, Ok(Some(newer)))).unwrap();
+        notice.rx = Some(rx);
+
+        // Clear bumps generation, invalidating the pending result.
+        notice.clear();
+        assert!(notice.finish(stale_gen, Channel::Beta).is_none());
+        assert!(!notice.has_update());
+
+        // Mismatched channel is ignored even with matching generation.
+        let (tx2, rx2) = std::sync::mpsc::sync_channel(1);
+        let gen2 = notice.generation;
+        tx2.send((Channel::Beta, Ok(Some(sample_release("v99.0.0")))))
+            .unwrap();
+        notice.rx = Some(rx2);
+        assert!(notice.finish(gen2, Channel::Stable).is_none());
+        assert!(!notice.has_update());
+    }
+
+    #[test]
+    fn web_update_syncs_cached_notice_only_when_idle_and_matching_channel() {
+        use vtt_storage::preferences::{Channel, Preferences};
+        let mut notice = UpdateNotice::default();
+        let newer = sample_release("v3.4.0-beta.4");
+        notice.record_for_version(Channel::Beta, Some(&newer), "3.4.0-beta.3");
+
+        let mut stable_state = WebUpdate {
+            preferences: Preferences {
+                channel: Channel::Stable,
+                invalid: false,
+            },
+            worker: None,
+            cancel: Arc::new(crate::updates::Cancel::default()),
+            received: Arc::new(AtomicU64::new(0)),
+            expected: 0,
+            available: None,
+            verified: None,
+            phase: "idle",
+            message: String::new(),
+        };
+        stable_state.sync_from_notice(&notice);
+        assert_eq!(stable_state.phase, "idle");
+        assert!(stable_state.available.is_none());
+
+        let mut beta_state = WebUpdate {
+            preferences: Preferences {
+                channel: Channel::Beta,
+                invalid: false,
+            },
+            worker: None,
+            cancel: Arc::new(crate::updates::Cancel::default()),
+            received: Arc::new(AtomicU64::new(0)),
+            expected: 0,
+            available: None,
+            verified: None,
+            phase: "idle",
+            message: String::new(),
+        };
+        beta_state.sync_from_notice(&notice);
+        assert_eq!(beta_state.phase, "available");
+        assert_eq!(
+            beta_state.available.as_ref().map(|r| r.version.as_str()),
+            Some("v3.4.0-beta.4")
+        );
+
+        let mut up_to_date_state = WebUpdate {
+            preferences: Preferences {
+                channel: Channel::Beta,
+                invalid: false,
+            },
+            worker: None,
+            cancel: Arc::new(crate::updates::Cancel::default()),
+            received: Arc::new(AtomicU64::new(0)),
+            expected: 0,
+            available: None,
+            verified: None,
+            phase: "up_to_date",
+            message: String::new(),
+        };
+        up_to_date_state.sync_from_notice(&notice);
+        assert_eq!(up_to_date_state.phase, "up_to_date");
+        assert!(up_to_date_state.available.is_none());
     }
 }

@@ -21,12 +21,169 @@ const OPEN: usize = 1;
 const EXIT: usize = 2;
 const FREE_RENDERER: usize = 3;
 const SENDING: usize = 5;
+const STARTUP_UPDATE_CHECK: usize = 9;
+const STARTUP_UPDATE_DONE: u32 = 0x8015;
 const SEARCH_BG: COLORREF = theme::color(palette::FIELD);
+
+type UpdateCheckMessage = (
+    vtt_storage::preferences::Channel,
+    std::result::Result<Option<crate::updates::Release>, String>,
+);
+
+pub(super) struct UpdateNotice {
+    channel: Option<vtt_storage::preferences::Channel>,
+    available: Option<crate::updates::Release>,
+    generation: usize,
+    auto_checked: bool,
+    cancel: std::sync::Arc<crate::updates::Cancel>,
+    rx: Option<std::sync::mpsc::Receiver<UpdateCheckMessage>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Default for UpdateNotice {
+    fn default() -> Self {
+        Self {
+            channel: None,
+            available: None,
+            generation: 0,
+            auto_checked: false,
+            cancel: std::sync::Arc::new(crate::updates::Cancel::default()),
+            rx: None,
+            worker: None,
+        }
+    }
+}
+
+impl Drop for UpdateNotice {
+    fn drop(&mut self) {
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl UpdateNotice {
+    pub(super) fn cancel_pending(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.rx = None;
+        self.worker = None;
+    }
+
+    pub(super) fn suppress_auto_check(&mut self) {
+        self.auto_checked = true;
+        self.cancel_pending();
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.cancel_pending();
+        self.channel = None;
+        self.available = None;
+    }
+
+    pub(super) fn should_auto_check(&self) -> bool {
+        !self.auto_checked
+    }
+
+    fn start_once(&mut self, hwnd: HWND, dir: &Path) -> Result<()> {
+        let prefs = vtt_storage::preferences::Preferences::load(dir);
+        self.auto_checked = true;
+        self.cancel_pending();
+        let generation = self.generation;
+        let channel = prefs.channel;
+        let cancel = std::sync::Arc::new(crate::updates::Cancel::default());
+        let worker_cancel = std::sync::Arc::clone(&cancel);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let owner = hwnd.0 as usize;
+        let worker = std::thread::Builder::new()
+            .name("vtt-update-check".into())
+            .spawn(move || {
+                let outcome = crate::updates::online(channel.key(), &worker_cancel)
+                    .map_err(|e| e.to_string());
+                let _ = tx.send((channel, outcome));
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(HWND(owner as _)),
+                        STARTUP_UPDATE_DONE,
+                        WPARAM(generation),
+                        LPARAM(0),
+                    );
+                }
+            })?;
+        self.cancel = cancel;
+        self.rx = Some(rx);
+        self.worker = Some(worker);
+        Ok(())
+    }
+
+    fn finish(
+        &mut self,
+        generation: usize,
+        current_channel: vtt_storage::preferences::Channel,
+    ) -> Option<std::result::Result<(), String>> {
+        if generation != self.generation {
+            return None;
+        }
+        let rx = self.rx.take()?;
+        let _ = self.worker.take();
+        let (checked_channel, outcome) = rx.try_recv().ok()?;
+        if checked_channel != current_channel {
+            return None;
+        }
+        match outcome {
+            Ok(release) => {
+                self.record_for_version(checked_channel, release.as_ref(), crate::updates::CURRENT);
+                Some(Ok(()))
+            }
+            Err(err) => Some(Err(err)),
+        }
+    }
+
+    pub(super) fn record(
+        &mut self,
+        channel: vtt_storage::preferences::Channel,
+        release: Option<&crate::updates::Release>,
+    ) {
+        self.record_for_version(channel, release, crate::updates::CURRENT);
+    }
+
+    pub(super) fn record_for_version(
+        &mut self,
+        channel: vtt_storage::preferences::Channel,
+        release: Option<&crate::updates::Release>,
+        current: &str,
+    ) {
+        self.auto_checked = true;
+        self.cancel_pending();
+        self.channel = Some(channel);
+        self.available = release
+            .filter(|r| crate::updates::is_newer(current, &r.version).unwrap_or(false))
+            .cloned();
+    }
+
+    pub(super) fn has_update(&self) -> bool {
+        self.available.is_some()
+    }
+
+    pub(super) fn version(&self) -> Option<&str> {
+        self.available.as_ref().map(|r| r.version.as_str())
+    }
+
+    pub(super) fn available_for(
+        &self,
+        channel: vtt_storage::preferences::Channel,
+    ) -> Option<&crate::updates::Release> {
+        (self.channel == Some(channel))
+            .then_some(self.available.as_ref())
+            .flatten()
+    }
+}
 
 struct Desktop {
     journal: diagnostics::Journal,
     history_window: Option<HWND>,
     update: Option<crate::updates::Package>,
+    update_notice: UpdateNotice,
     mcp: Option<crate::mcp::Service>,
     pending: Option<commands::Pending>,
     listener: Option<overlay::Listener>,
@@ -42,6 +199,7 @@ struct Desktop {
     ui: Option<ui_bridge::UiHost>,
     webui_import: Option<ui_bridge::WebImport>,
     webui_update: Option<ui_bridge::WebUpdate>,
+    webui_packs: Option<packs_bridge::WebPacks>,
     tray: Option<Tray>,
     edit: HWND,
     font: HFONT,
@@ -196,6 +354,7 @@ impl Desktop {
         false
     }
     fn stop(&mut self) {
+        self.update_notice.cancel_pending();
         self.webui_import = None;
         self.webui_update = None;
         if let Some(mut ui) = self.ui.take() {
@@ -534,6 +693,53 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                     refresh(hwnd);
                 }
             }
+            WM_TIMER if w.0 == STARTUP_UPDATE_CHECK => {
+                let _ = KillTimer(Some(hwnd), STARTUP_UPDATE_CHECK);
+                access(|app| {
+                    if !app.update_notice.should_auto_check() {
+                        return;
+                    }
+                    if let Some(dir) = app.local.as_ref().map(|local| local.dir.clone())
+                        && app.webui_update.as_ref().is_none_or(|st| !st.is_busy())
+                        && app.update_notice.start_once(hwnd, &dir).is_ok()
+                    {
+                        app.journal.event("update", "开始启动检查");
+                    }
+                });
+            }
+            STARTUP_UPDATE_DONE => {
+                let changed = access(|app| {
+                    let Some(dir) = app.local.as_ref().map(|local| local.dir.clone()) else {
+                        return false;
+                    };
+                    let current_channel = vtt_storage::preferences::Preferences::load(&dir).channel;
+                    match app.update_notice.finish(w.0, current_channel) {
+                        Some(Ok(())) => {
+                            app.journal.event(
+                                "update",
+                                if app.update_notice.has_update() {
+                                    "启动检查发现新版本"
+                                } else {
+                                    "启动检查完成，已是最新"
+                                },
+                            );
+                            if let Some(st) = app.webui_update.as_mut() {
+                                st.sync_from_notice(&app.update_notice);
+                            }
+                            true
+                        }
+                        Some(Err(_)) => {
+                            app.journal.event("update", "启动检查失败");
+                            false
+                        }
+                        None => false,
+                    }
+                })
+                .unwrap_or(false);
+                if changed {
+                    refresh(hwnd);
+                }
+            }
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
                 if overlay::active() {
                     return LRESULT(0);
@@ -692,6 +898,7 @@ fn create_with_log(
             journal,
             history_window: None,
             update: None,
+            update_notice: UpdateNotice::default(),
             mcp: None,
             pending: None,
             listener: None,
@@ -707,6 +914,7 @@ fn create_with_log(
             ui: None,
             webui_import: None,
             webui_update: None,
+            webui_packs: None,
             tray: Tray::register(hwnd, icon),
             edit,
             font,
@@ -743,6 +951,11 @@ fn create_with_log(
 }
 
 fn events(hwnd: HWND, hidden: bool) -> Result<()> {
+    if access(|app| app.local.is_some()) == Some(true) {
+        unsafe {
+            let _ = SetTimer(Some(hwnd), STARTUP_UPDATE_CHECK, 2000, None);
+        }
+    }
     if !hidden || access(|app| app.tray.is_none()) == Some(true) {
         show(hwnd)
     }
@@ -891,6 +1104,7 @@ mod keyboard;
 mod local;
 mod management;
 mod overlay;
+mod packs_bridge;
 mod probe;
 mod queries;
 mod theme;

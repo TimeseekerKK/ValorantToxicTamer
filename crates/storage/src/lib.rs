@@ -1,18 +1,23 @@
 #![forbid(unsafe_code)]
 pub mod migration;
+mod pack;
 pub mod preferences;
 pub mod snapshots;
 mod text;
+pub use pack::{read_pack, read_pack_bytes, write_pack};
 use serde::{Serialize, de::DeserializeOwned};
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 use tempfile::{Builder, NamedTempFile};
 pub use text::{Import, MAX_BYTES, MAX_LINES, export_rows, export_txt, import_txt};
 use vtt_core::*;
+
+pub const DESKTOP_SNAPSHOT_LIMIT: usize = 10;
 
 fn invalid(message: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
@@ -177,6 +182,7 @@ impl LibraryFile {
         let snapshot_tag = match &change {
             Change::Restore(_) => Some("before-restore"),
             Change::Clear(_) => Some("before-clear"),
+            Change::ImportPack { .. } => Some("before-import-pack"),
             _ if self.legacy => Some("legacy"),
             _ => None,
         };
@@ -210,6 +216,69 @@ impl LibraryFile {
             self.legacy = false;
             Ok(())
         })?;
+        if !mcp
+            && matches!(
+                snapshot_tag,
+                Some("before-restore" | "before-clear" | "before-import-pack")
+            )
+            && let Some(newest) = backup.as_deref()
+        {
+            let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
+            // Cleanup failure must not report an already committed mutation as failed.
+            trim_desktop_snapshots(parent(&self.path), &stem, newest);
+        }
         Ok(backup)
+    }
+}
+
+fn is_desktop_auto_snapshot(name: &str, stem: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix(stem)
+        .and_then(|s| s.strip_prefix('.'))
+        .and_then(|s| s.strip_suffix(".json"))
+    else {
+        return false;
+    };
+    ["before-restore-", "before-clear-", "before-import-pack-"]
+        .iter()
+        .any(|prefix| {
+            rest.strip_prefix(prefix)
+                .is_some_and(|suffix| !suffix.is_empty())
+        })
+}
+
+fn trim_desktop_snapshots(dir: &Path, stem: &str, newest: &Path) {
+    const REPARSE_POINT: u32 = 0x400;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let newest_name = newest.file_name();
+    let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if Some(name.as_os_str()) == newest_name {
+            continue;
+        }
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !is_desktop_auto_snapshot(name_str, stem) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        candidates.push((modified, entry.path()));
+    }
+    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, path) in candidates
+        .into_iter()
+        .skip(DESKTOP_SNAPSHOT_LIMIT.saturating_sub(1))
+    {
+        let _ = fs::remove_file(path);
     }
 }
