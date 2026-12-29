@@ -507,10 +507,15 @@ impl WebPacks {
     }
 }
 
-pub(super) fn build_export_pack(
-    app: &Desktop,
-    params: &Value,
-) -> Result<(Pack, String, String, packs::SubmitLink)> {
+pub(super) struct ExportBundle {
+    pub pack: Pack,
+    pub pack_json: String,
+    pub compact_json: String,
+    pub share_intro: String,
+    pub submit_link: packs::SubmitLink,
+}
+
+pub(super) fn build_export_pack(app: &Desktop, params: &Value) -> Result<ExportBundle> {
     let lib = app.view.session.library();
     let category_ids: Vec<String> = params
         .get("category_ids")
@@ -679,9 +684,16 @@ pub(super) fn build_export_pack(
     if pack_json.len() > vtt_core::MAX_PACK_BYTES {
         return Err("生成的语录包超过 1 MiB 大小上限，请减少部分消息后重试。".into());
     }
+    let compact_json = serde_json::to_string(&pack)?;
     let share_intro = pack.share_intro();
     let submit_link = packs::build_submit_link(&pack, agreed_compliance, agreed_license);
-    Ok((pack, pack_json, share_intro, submit_link))
+    Ok(ExportBundle {
+        pack,
+        pack_json,
+        compact_json,
+        share_intro,
+        submit_link,
+    })
 }
 
 fn current_utc_date() -> String {

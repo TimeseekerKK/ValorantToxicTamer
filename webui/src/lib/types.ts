@@ -228,9 +228,12 @@ export interface PackExportResult {
   message_count: number;
   size_bytes: number;
   pack_json: string;
+  compact_json: string;
   share_intro: string;
   submit_url: string;
   submit_prefilled: boolean;
+  submit_too_large: boolean;
+  submit_chars: number;
 }
 
 export interface PackImportReport {
