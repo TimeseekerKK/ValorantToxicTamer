@@ -338,11 +338,13 @@
 
 <div class="flex h-full w-full flex-col overflow-hidden border border-hairline-strong bg-canvas text-ink">
   <TitleBar
-    version={snap?.version ?? '3.4.0-beta.3'}
+    version={snap?.version ?? '3.4.0-beta.4'}
     local={snap?.local ?? false}
     hasTray={snap?.has_tray ?? false}
     enabled={snap?.enabled ?? false}
     paused={snap?.paused ?? false}
+    updateAvailable={snap?.update_available ?? false}
+    updateVersion={snap?.update_version ?? null}
     {maximized}
     sidebarOpen={sidebarEffectiveOpen}
     {themeMode}
@@ -364,6 +366,8 @@
         clearLabel={snap.clear_label}
         clearCount={snap.clear_count}
         mcpActive={snap.mcp_active}
+        updateAvailable={snap.update_available}
+        updateVersion={snap.update_version}
         onFilterChange={(f) => void handleFilterChange(f)}
         onOpenCategories={() => openPanel('categories')}
         onOpenWheelPresets={() => openPanel('wheel')}
@@ -495,6 +499,8 @@
     <SettingsDrawer
       open={settingsDrawerOpen}
       version={snap.version}
+      updateAvailable={snap.update_available}
+      updateVersion={snap.update_version}
       {themeMode}
       onThemeChange={setThemeMode}
       onClose={() => (settingsDrawerOpen = false)}

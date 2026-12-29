@@ -11,6 +11,8 @@
   interface Props {
     open: boolean;
     version: string;
+    updateAvailable?: boolean;
+    updateVersion?: string | null;
     themeMode: ThemeMode;
     onThemeChange: (mode: ThemeMode) => void;
     onClose: () => void;
@@ -22,6 +24,8 @@
   let {
     open,
     version,
+    updateAvailable = false,
+    updateVersion = null,
     themeMode,
     onThemeChange,
     onClose,
@@ -404,7 +408,11 @@
                 </span>
               </div>
               <p class="mt-1 text-[11px] text-muted">
-                切换正式版或 Beta 渠道，手动检查并校验官方安装包
+                {#if updateAvailable}
+                  当前所选渠道发现新版本{#if updateVersion}{' '}<span class="font-mono font-semibold text-valorant">{updateVersion}</span>{/if}，点击右侧按钮查看并安装更新
+                {:else}
+                  切换正式版或 Beta 渠道，启动时自动检查一次并支持手动校验官方安装包
+                {/if}
               </p>
             </div>
             <button
@@ -413,10 +421,16 @@
                 onClose();
                 onOpenUpdate();
               }}
-              class="flex shrink-0 items-center gap-1.5 rounded-[4px] border border-hairline-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-hover"
+              class="relative flex shrink-0 items-center gap-1.5 rounded-[4px] border border-hairline-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-hover"
             >
               <RefreshCw class="h-3.5 w-3.5 text-muted" />
               <span>检查更新…</span>
+              {#if updateAvailable}
+                <span
+                  class="pointer-events-none absolute -top-1 -right-1 h-2 w-2 rounded-full bg-valorant ring-2 ring-surface"
+                  aria-hidden="true"
+                ></span>
+              {/if}
             </button>
           </div>
 

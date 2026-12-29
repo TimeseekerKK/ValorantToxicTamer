@@ -22,6 +22,8 @@
     clearLabel: string;
     clearCount: number;
     mcpActive: boolean;
+    updateAvailable?: boolean;
+    updateVersion?: string | null;
     onFilterChange: (id: string) => void;
     onOpenCategories: () => void;
     onOpenWheelPresets: () => void;
@@ -42,6 +44,8 @@
     clearLabel,
     clearCount,
     mcpActive,
+    updateAvailable = false,
+    updateVersion = null,
     onFilterChange,
     onOpenCategories,
     onOpenWheelPresets,
@@ -54,6 +58,13 @@
   }: Props = $props();
 
   let fileMenuOpen = $state(false);
+  let settingsTitle = $derived(
+    updateAvailable
+      ? updateVersion
+        ? `软件设置（发现新版本 ${updateVersion}）`
+        : '软件设置（有新更新）'
+      : '软件设置',
+  );
 </script>
 
 <svelte:window
@@ -180,11 +191,17 @@
         <button
           type="button"
           onclick={onOpenSettings}
-          class="flex h-8 w-8 items-center justify-center rounded-[5px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
-          title="软件设置"
-          aria-label="软件设置"
+          class="relative flex h-8 w-8 items-center justify-center rounded-[5px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+          title={settingsTitle}
+          aria-label={settingsTitle}
         >
           <Settings class="h-4 w-4" />
+          {#if updateAvailable}
+            <span
+              class="pointer-events-none absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-valorant ring-2 ring-canvas"
+              aria-hidden="true"
+            ></span>
+          {/if}
         </button>
 
         <div class="my-0.5 w-6 border-t border-hairline"></div>
@@ -359,10 +376,17 @@
         <button
           type="button"
           onclick={onOpenSettings}
-          class="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-xs text-ink-soft transition-colors hover:bg-surface/75 hover:text-ink"
+          class="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 text-xs text-ink-soft transition-colors hover:bg-surface/75 hover:text-ink"
+          title={settingsTitle}
+          aria-label={settingsTitle}
         >
-          <Settings class="h-3.5 w-3.5 text-muted" />
-          <span>软件设置</span>
+          <span class="flex items-center gap-2">
+            <Settings class="h-3.5 w-3.5 text-muted" />
+            <span>软件设置</span>
+          </span>
+          {#if updateAvailable}
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-valorant" aria-hidden="true"></span>
+          {/if}
         </button>
 
         <div class="my-1 border-t border-hairline"></div>

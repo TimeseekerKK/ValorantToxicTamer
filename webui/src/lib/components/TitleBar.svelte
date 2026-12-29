@@ -10,6 +10,8 @@
     hasTray: boolean;
     enabled: boolean;
     paused: boolean;
+    updateAvailable?: boolean;
+    updateVersion?: string | null;
     maximized: boolean;
     sidebarOpen: boolean;
     themeMode: ThemeMode;
@@ -26,6 +28,8 @@
     hasTray,
     enabled,
     paused,
+    updateAvailable = false,
+    updateVersion = null,
     maximized,
     sidebarOpen,
     themeMode,
@@ -82,6 +86,13 @@
   );
 
   let closeLabel = $derived(hasTray ? '关闭到托盘' : '关闭窗口');
+  let updateTitle = $derived(
+    updateAvailable
+      ? updateVersion
+        ? `发现新版本 ${updateVersion}，点击检查更新`
+        : '发现新版本，点击检查更新'
+      : '检查更新',
+  );
 
   function onStatusClick() {
     if (!local) return;
@@ -140,11 +151,17 @@
       <button
         type="button"
         onclick={onOpenUpdate}
-        title="检查更新"
-        aria-label="检查更新"
-        class="inline-flex h-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] border border-hairline bg-surface px-1.5 font-mono text-[10px] leading-none font-medium text-muted transition-colors hover:border-ink/35 hover:bg-surface-hover hover:text-ink active:scale-95"
+        title={updateTitle}
+        aria-label={updateTitle}
+        class="relative inline-flex h-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] border border-hairline bg-surface px-1.5 font-mono text-[10px] leading-none font-medium text-muted transition-colors hover:border-ink/35 hover:bg-surface-hover hover:text-ink active:scale-95"
       >
         <span class="titlebar-trim-cap">v{version}</span>
+        {#if updateAvailable}
+          <span
+            class="pointer-events-none absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-valorant ring-2 ring-paper"
+            aria-hidden="true"
+          ></span>
+        {/if}
       </button>
     {:else}
       <span class="inline-flex h-5 shrink-0 items-center justify-center rounded-[3px] border border-hairline bg-surface px-1.5 font-mono text-[10px] leading-none font-medium text-muted">

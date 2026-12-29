@@ -28,6 +28,8 @@ export interface Snapshot {
   paused: boolean;
   busy: boolean;
   mcp_active: boolean;
+  update_available: boolean;
+  update_version: string | null;
   keys: string;
   status: string;
   font_size: number;

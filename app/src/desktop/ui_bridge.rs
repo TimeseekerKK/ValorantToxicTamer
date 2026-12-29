@@ -506,7 +506,7 @@ impl WebUpdate {
         if preferences.invalid {
             app.journal.event("update", "更新设置读取失败，暂用正式版");
         }
-        Ok(Self {
+        let mut st = Self {
             preferences,
             worker: None,
             cancel: Arc::new(crate::updates::Cancel::default()),
@@ -515,8 +515,32 @@ impl WebUpdate {
             available: None,
             verified: None,
             phase: "idle",
-            message: format!("点击「检查更新」后才会联网。\n{}", crate::updates::FEED),
-        })
+            message: format!(
+                "启动时自动检查一次当前渠道更新，也可随时手动重新检查。\n{}",
+                crate::updates::FEED
+            ),
+        };
+        st.sync_from_notice(&app.update_notice);
+        Ok(st)
+    }
+
+    pub(super) fn is_busy(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    pub(super) fn sync_from_notice(&mut self, notice: &UpdateNotice) {
+        if self.worker.is_some()
+            || self.phase != "idle"
+            || self.available.is_some()
+            || self.verified.is_some()
+        {
+            return;
+        }
+        if let Some(release) = notice.available_for(self.preferences.channel) {
+            self.phase = "available";
+            self.message = format!("发现可用版本 {}（{} 字节）", release.version, release.size);
+            self.available = Some(release.clone());
+        }
     }
 
     fn poll(&mut self, app: &mut Desktop) {
@@ -544,11 +568,19 @@ impl WebUpdate {
             Ok(WebUpdateOutcome::Checked(None)) => {
                 self.phase = "up_to_date";
                 self.message = "当前渠道没有可用更新。".to_owned();
+                app.update_notice.record(self.preferences.channel, None);
+                if let Some(ui) = &app.ui {
+                    ui.notify_changed();
+                }
             }
             Ok(WebUpdateOutcome::Checked(Some(r))) => {
                 self.phase = "available";
                 self.message = format!("发现可用版本 {}（{} 字节）", r.version, r.size);
+                app.update_notice.record(self.preferences.channel, Some(&r));
                 self.available = Some(r);
+                if let Some(ui) = &app.ui {
+                    ui.notify_changed();
+                }
             }
             Ok(WebUpdateOutcome::Verified(p)) => {
                 self.phase = "verified";
@@ -692,6 +724,8 @@ pub(super) fn build_snapshot(app: &Desktop) -> Value {
         "paused": view.paused,
         "busy": app.sender.busy(),
         "mcp_active": app.mcp.is_some(),
+        "update_available": app.update_notice.has_update(),
+        "update_version": app.update_notice.version(),
         "keys": view.keys,
         "status": view.status,
         "font_size": view.font_size,
@@ -1479,6 +1513,7 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             }
             let mut st = app.webui_update.take().expect("update initialized");
             st.poll(app);
+            st.sync_from_notice(&app.update_notice);
             let payload = st.to_json();
             app.webui_update = Some(st);
             ok(payload)
@@ -1511,6 +1546,7 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
                 match st.preferences.save(&dir, channel) {
                     Ok(backup) => {
                         app.journal.event("update", "更新设置已保存");
+                        app.update_notice.clear();
                         st.available = None;
                         st.verified = None;
                         st.phase = "idle";
@@ -1518,6 +1554,9 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
                             Some(p) => format!("已修复设置，原文件已备份到 {}", p.display()),
                             None => format!("已切换更新渠道。\n{}", crate::updates::FEED),
                         };
+                        if let Some(ui) = &app.ui {
+                            ui.notify_changed();
+                        }
                     }
                     Err(e) => {
                         app.journal.event("update", "更新设置保存失败");
@@ -1534,6 +1573,7 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             if let Err(e) = ensure_web_update(app) {
                 return err(&e.to_string());
             }
+            app.update_notice.suppress_auto_check();
             let st = app.webui_update.as_mut().expect("update initialized");
             if st.worker.is_some() {
                 return err("已有更新任务正在进行");
@@ -2078,5 +2118,148 @@ mod tests {
         assert!(!blocks_when_modal("query_scope_rows"));
         assert!(!blocks_when_modal("set_view_scope"));
         assert!(!blocks_when_modal("get_settings"));
+    }
+
+    fn sample_release(tag: &str) -> crate::updates::Release {
+        crate::updates::Release {
+            version: tag.to_owned(),
+            url: format!(
+                "https://github.com/TimeseekerKK/ValorantToxicTamer/releases/download/{tag}/ValorantToxicTamer-Setup-{tag}.exe"
+            ),
+            size: 1024,
+            digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                .to_owned(),
+        }
+    }
+
+    #[test]
+    fn update_notice_tracks_newer_versions_and_ignores_downgrades() {
+        use vtt_storage::preferences::Channel;
+        let mut notice = UpdateNotice::default();
+        assert!(notice.should_auto_check());
+        assert!(!notice.has_update());
+        assert_eq!(notice.version(), None);
+
+        // Beta -> older stable downgrade must not trigger a red dot.
+        let older_stable = sample_release("v3.3.0");
+        notice.record_for_version(Channel::Stable, Some(&older_stable), "3.4.0-beta.3");
+        assert!(!notice.should_auto_check());
+        assert!(!notice.has_update());
+        assert_eq!(notice.version(), None);
+
+        // Beta -> same base stable is newer and triggers a red dot.
+        let same_base_stable = sample_release("v3.4.0");
+        notice.record_for_version(Channel::Stable, Some(&same_base_stable), "3.4.0-beta.3");
+        assert!(notice.has_update());
+        assert_eq!(notice.version(), Some("v3.4.0"));
+        assert!(notice.available_for(Channel::Stable).is_some());
+        assert!(notice.available_for(Channel::Beta).is_none());
+
+        // Switching channel clears the old red dot.
+        notice.clear();
+        assert!(!notice.has_update());
+        assert_eq!(notice.version(), None);
+        assert!(notice.available_for(Channel::Stable).is_none());
+
+        // Newer beta triggers red dot on beta channel only.
+        let newer_beta = sample_release("v3.4.0-beta.4");
+        notice.record_for_version(Channel::Beta, Some(&newer_beta), "3.4.0-beta.3");
+        assert!(notice.has_update());
+        assert_eq!(notice.version(), Some("v3.4.0-beta.4"));
+
+        // Suppressing auto check preserves existing notice.
+        notice.suppress_auto_check();
+        assert!(!notice.should_auto_check());
+        assert!(notice.has_update());
+    }
+
+    #[test]
+    fn update_notice_stale_generation_and_channel_mismatch_are_ignored() {
+        use vtt_storage::preferences::Channel;
+        let mut notice = UpdateNotice::default();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let stale_gen = notice.generation;
+        let newer = sample_release("v99.0.0");
+        tx.send((Channel::Beta, Ok(Some(newer)))).unwrap();
+        notice.rx = Some(rx);
+
+        // Clear bumps generation, invalidating the pending result.
+        notice.clear();
+        assert!(notice.finish(stale_gen, Channel::Beta).is_none());
+        assert!(!notice.has_update());
+
+        // Mismatched channel is ignored even with matching generation.
+        let (tx2, rx2) = std::sync::mpsc::sync_channel(1);
+        let gen2 = notice.generation;
+        tx2.send((Channel::Beta, Ok(Some(sample_release("v99.0.0")))))
+            .unwrap();
+        notice.rx = Some(rx2);
+        assert!(notice.finish(gen2, Channel::Stable).is_none());
+        assert!(!notice.has_update());
+    }
+
+    #[test]
+    fn web_update_syncs_cached_notice_only_when_idle_and_matching_channel() {
+        use vtt_storage::preferences::{Channel, Preferences};
+        let mut notice = UpdateNotice::default();
+        let newer = sample_release("v3.4.0-beta.4");
+        notice.record_for_version(Channel::Beta, Some(&newer), "3.4.0-beta.3");
+
+        let mut stable_state = WebUpdate {
+            preferences: Preferences {
+                channel: Channel::Stable,
+                invalid: false,
+            },
+            worker: None,
+            cancel: Arc::new(crate::updates::Cancel::default()),
+            received: Arc::new(AtomicU64::new(0)),
+            expected: 0,
+            available: None,
+            verified: None,
+            phase: "idle",
+            message: String::new(),
+        };
+        stable_state.sync_from_notice(&notice);
+        assert_eq!(stable_state.phase, "idle");
+        assert!(stable_state.available.is_none());
+
+        let mut beta_state = WebUpdate {
+            preferences: Preferences {
+                channel: Channel::Beta,
+                invalid: false,
+            },
+            worker: None,
+            cancel: Arc::new(crate::updates::Cancel::default()),
+            received: Arc::new(AtomicU64::new(0)),
+            expected: 0,
+            available: None,
+            verified: None,
+            phase: "idle",
+            message: String::new(),
+        };
+        beta_state.sync_from_notice(&notice);
+        assert_eq!(beta_state.phase, "available");
+        assert_eq!(
+            beta_state.available.as_ref().map(|r| r.version.as_str()),
+            Some("v3.4.0-beta.4")
+        );
+
+        let mut up_to_date_state = WebUpdate {
+            preferences: Preferences {
+                channel: Channel::Beta,
+                invalid: false,
+            },
+            worker: None,
+            cancel: Arc::new(crate::updates::Cancel::default()),
+            received: Arc::new(AtomicU64::new(0)),
+            expected: 0,
+            available: None,
+            verified: None,
+            phase: "up_to_date",
+            message: String::new(),
+        };
+        up_to_date_state.sync_from_notice(&notice);
+        assert_eq!(up_to_date_state.phase, "up_to_date");
+        assert!(up_to_date_state.available.is_none());
     }
 }
