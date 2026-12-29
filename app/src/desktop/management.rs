@@ -342,16 +342,55 @@ fn row_menu(hwnd: HWND, row: usize, point: Option<POINT>) -> Result<()> {
 }
 
 pub(super) fn choose(hwnd: HWND, save: bool, txt: bool) -> Result<Option<PathBuf>> {
-    let mut buffer = vec![0u16; 32768];
-    let mut file = OPENFILENAMEW {
-        lStructSize: size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: hwnd,
-        lpstrFilter: if txt {
+    choose_with_filter(
+        hwnd,
+        save,
+        if txt {
             w!("消息文本 (*.txt)\0*.txt\0")
         } else {
             w!("消息库备份 (*.json)\0*.json\0")
         },
-        lpstrDefExt: if txt { w!("txt") } else { w!("json") },
+        if txt { w!("txt") } else { w!("json") },
+        if txt { ".txt" } else { ".json" },
+        None,
+    )
+}
+
+pub(super) fn choose_pack(
+    hwnd: HWND,
+    save: bool,
+    suggested_name: Option<&str>,
+) -> Result<Option<PathBuf>> {
+    choose_with_filter(
+        hwnd,
+        save,
+        w!("语录包 (*.vttpack.json)\0*.vttpack.json\0JSON 文件 (*.json)\0*.json\0"),
+        w!("vttpack.json"),
+        ".json",
+        suggested_name,
+    )
+}
+
+fn choose_with_filter(
+    hwnd: HWND,
+    save: bool,
+    filter: PCWSTR,
+    def_ext: PCWSTR,
+    required_suffix: &str,
+    suggested_name: Option<&str>,
+) -> Result<Option<PathBuf>> {
+    let mut buffer = vec![0u16; 32768];
+    if let Some(name) = suggested_name {
+        let encoded: Vec<u16> = name.encode_utf16().collect();
+        if encoded.len() + 1 < buffer.len() {
+            buffer[..encoded.len()].copy_from_slice(&encoded);
+        }
+    }
+    let mut file = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: filter,
+        lpstrDefExt: def_ext,
         lpstrFile: PWSTR(buffer.as_mut_ptr()),
         nMaxFile: buffer.len() as u32,
         Flags: OFN_NOCHANGEDIR
@@ -384,8 +423,9 @@ pub(super) fn choose(hwnd: HWND, save: bool, txt: bool) -> Result<Option<PathBuf
     let path = PathBuf::from(OsString::from_wide(&buffer[..end]));
     if save
         && !path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(if txt { "txt" } else { "json" }))
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().ends_with(required_suffix))
     {
         return Err("请使用对应的文件扩展名".into());
     }
@@ -438,7 +478,7 @@ fn save(hwnd: HWND, scope: Export) -> Result<()> {
     access(|app| export(app, &path, scope)).ok_or("窗口不可用")?
 }
 
-fn export(app: &mut Desktop, path: &Path, scope: Export) -> Result<()> {
+pub(super) fn validate_export_path(app: &Desktop, path: &Path) -> Result<()> {
     let parent = path.parent().ok_or("目标目录无效")?.canonicalize()?;
     let dir = &app.local.as_ref().ok_or("只读模式")?.dir;
     // Never export over configuration or an active message library.
@@ -461,6 +501,11 @@ fn export(app: &mut Desktop, path: &Path, scope: Export) -> Result<()> {
     {
         return Err("请将导出文件保存在程序数据目录以外".into());
     }
+    Ok(())
+}
+
+fn export(app: &mut Desktop, path: &Path, scope: Export) -> Result<()> {
+    validate_export_path(app, path)?;
     let view = &app.view;
     let lib = view.session.library();
     match scope {
@@ -544,6 +589,7 @@ fn files(hwnd: HWND) -> Result<()> {
             "检查更新…",
             "",
             &format!("清空{}（{} 条）…", clear.label, clear.count),
+            "导入语录包 (.vttpack.json)…",
         ],
         None,
         |id| id != 8 || clear.count != 0,
@@ -567,6 +613,7 @@ fn file_action(hwnd: HWND, action: usize) -> Result<()> {
         3 => return save(hwnd, Export::Backup),
         6 => return update_dialog::open(hwnd),
         8 => return clear.confirm(|text| dialogs::confirm(hwnd, text)),
+        9 => return import_pack_native(hwnd),
         1 | 4 | 5 => (),
         _ => return Ok(()),
     }
@@ -626,6 +673,61 @@ fn file_action(hwnd: HWND, action: usize) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+fn import_pack_native(hwnd: HWND) -> Result<()> {
+    let Some(path) = choose_pack(hwnd, false, None)? else {
+        return Ok(());
+    };
+    let pack = vtt_storage::read_pack(fs::File::open(&path)?, || false)?;
+    let prompt = access(|app| {
+        let analysis = pack.analyze(app.view.session.library());
+        let add_count = analysis.total_messages.saturating_sub(analysis.duplicate_messages);
+        format!(
+            "确定合并导入以下语录包？\n{}\n作者：{} · {} 个分类，共 {} 条（预计新增 {} 条，跳过 {} 条重复）\n\n同名分类将合并，导入前会自动备份当前消息库。",
+            pack.meta.name,
+            pack.meta.author,
+            pack.categories.len(),
+            analysis.total_messages,
+            add_count,
+            analysis.duplicate_messages
+        )
+    })
+    .ok_or("窗口不可用")?;
+    if !dialogs::confirm(hwnd, &prompt) {
+        return Ok(());
+    }
+    access(|app| {
+        let mut id_err: Option<String> = None;
+        let plan = pack.plan_import(
+            app.view.session.library(),
+            &vtt_core::PackImportOptions {
+                selected_categories: vec![],
+                conflict: vtt_core::ConflictStrategy::Merge,
+                skip_duplicates: true,
+            },
+            || match new_category_id() {
+                Ok(id) => id,
+                Err(e) => {
+                    id_err = Some(e.to_string());
+                    String::new()
+                }
+            },
+        );
+        if let Some(err) = id_err {
+            return Err(err.into());
+        }
+        let plan = plan?;
+        if plan.new_categories.is_empty() && plan.messages.is_empty() {
+            app.view.status = "语录包中的所有消息均已存在，未新增内容。".into();
+            return Ok(());
+        }
+        app.change(Change::ImportPack {
+            categories: plan.new_categories,
+            messages: plan.messages,
+        })
+    })
+    .ok_or("窗口不可用")?
 }
 
 #[cfg(test)]

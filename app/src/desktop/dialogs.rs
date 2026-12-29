@@ -538,6 +538,27 @@ pub(super) fn open_folder(hwnd: HWND, logs: bool) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn open_submit_url(hwnd: HWND, url: &str) -> Result<()> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    if !crate::packs::is_trusted_submit_url(url) {
+        return Err("拒绝打开不受信任的投稿地址。".into());
+    }
+    let result = unsafe {
+        ShellExecuteW(
+            Some(hwnd),
+            w!("open"),
+            &HSTRING::from(url),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err("无法打开浏览器投稿页面。".into());
+    }
+    Ok(())
+}
+
 pub(super) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, _: LPARAM) -> isize {
     let Some(editor) = access(|app| app.editor).flatten() else {
         return 0;

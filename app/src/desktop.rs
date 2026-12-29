@@ -42,6 +42,7 @@ struct Desktop {
     ui: Option<ui_bridge::UiHost>,
     webui_import: Option<ui_bridge::WebImport>,
     webui_update: Option<ui_bridge::WebUpdate>,
+    webui_packs: Option<packs_bridge::WebPacks>,
     tray: Option<Tray>,
     edit: HWND,
     font: HFONT,
@@ -707,6 +708,7 @@ fn create_with_log(
             ui: None,
             webui_import: None,
             webui_update: None,
+            webui_packs: None,
             tray: Tray::register(hwnd, icon),
             edit,
             font,
@@ -891,6 +893,7 @@ mod keyboard;
 mod local;
 mod management;
 mod overlay;
+mod packs_bridge;
 mod probe;
 mod queries;
 mod theme;

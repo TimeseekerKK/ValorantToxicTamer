@@ -294,3 +294,101 @@ fn export_selected_rows_is_ordered_and_rejects_invalid_selections() -> io::Resul
     assert_eq!(preview.into_messages(false), ["A2", "B2"]);
     Ok(())
 }
+
+#[test]
+fn pack_roundtrip_forward_compat_and_snapshot_trimming() -> io::Result<()> {
+    let raw = r#"{
+        "format": "vtt-pack",
+        "schema": 1,
+        "future_field": "ignored",
+        "meta": {
+            "id": "demo-pack",
+            "name": "示例语录包",
+            "author": "TimeseekerKK",
+            "description": "兼容测试",
+            "tags": ["优雅回怼", "整活玩梗"],
+            "extra_meta": 42
+        },
+        "categories": [
+            {"name": "报点", "messages": ["A1", "新报点"], "extra": true},
+            {"name": "优雅回怼", "messages": ["枪法很艺术"]}
+        ],
+        "recommended_wheel": ["报点", "优雅回怼"]
+    }"#
+    .as_bytes();
+    let pack = read_pack(raw, || false)?;
+    assert_eq!(pack.meta.pack_version, "1.0.0");
+    assert_eq!(pack.meta.license, "CC0-1.0");
+
+    let dir = tempfile::tempdir()?;
+    let pack_path = dir.path().join("demo.vttpack.json");
+    write_pack(&pack_path, &pack)?;
+    assert_eq!(read_pack_bytes(&fs::read(&pack_path)?)?, pack);
+    assert!(read_pack(&vec![b' '; MAX_PACK_BYTES + 1][..], || false).is_err());
+    assert_eq!(
+        read_pack(raw, || true).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+
+    let lib_path = dir.path().join("messages.json");
+    export_library(&lib_path, &sample())?;
+    let mut store = Store::open(&lib_path)?;
+    store.select(&["b".into()]).unwrap();
+    store.advance();
+
+    let mut seq = 0usize;
+    let plan = pack
+        .plan_import(
+            store.session().library(),
+            &PackImportOptions {
+                selected_categories: vec![0, 1],
+                conflict: ConflictStrategy::Merge,
+                skip_duplicates: true,
+            },
+            || {
+                seq += 1;
+                format!("pack-cat-{seq}")
+            },
+        )
+        .unwrap();
+    let snap = store
+        .commit(Change::ImportPack {
+            categories: plan.new_categories,
+            messages: plan.messages,
+        })?
+        .unwrap();
+    assert!(
+        snap.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("messages.before-import-pack-")
+    );
+    assert_eq!(store.session().count("a"), 3);
+    assert_eq!(store.session().progress(), Some(("b", 2, 3)));
+
+    // Create additional legacy and manual files that must never be trimmed.
+    let keep_legacy = dir.path().join("messages.legacy-keep.json");
+    fs::write(&keep_legacy, b"[]")?;
+    let keep_other = dir.path().join("my-backup.json");
+    fs::write(&keep_other, b"{}")?;
+
+    for i in 0..14 {
+        let mut next = sample();
+        next.messages[0].text = format!("A1-{i}");
+        store.commit(Change::Restore(next))?;
+    }
+
+    let auto_count = fs::read_dir(dir.path())?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("messages.before-restore-")
+                || name.starts_with("messages.before-clear-")
+                || name.starts_with("messages.before-import-pack-")
+        })
+        .count();
+    assert_eq!(auto_count, DESKTOP_SNAPSHOT_LIMIT);
+    assert!(keep_legacy.exists());
+    assert!(keep_other.exists());
+    Ok(())
+}

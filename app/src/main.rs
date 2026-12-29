@@ -47,5 +47,6 @@ fn main() {
 
 mod desktop;
 mod mcp;
+mod packs;
 mod updates;
 mod webui;

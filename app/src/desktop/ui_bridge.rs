@@ -882,6 +882,7 @@ fn blocks_when_modal(method: &str) -> bool {
             | "mcp_rotate"
             | "clear_messages"
             | "import_txt_commit"
+            | "packs_import_commit"
             | "update_install"
             | "open_native"
     )
@@ -1614,6 +1615,152 @@ fn handle_call(hwnd: HWND, app: &mut Desktop, method: &str, params: &Value) -> V
             app.update = Some(package);
             ok(json!({"installing": true}))
         }
+        "packs_state" => {
+            if !app.view.local {
+                return err("只读预览模式不支持语录广场");
+            }
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            st.poll(app);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            ok(payload)
+        }
+        "packs_fetch_index" => {
+            if !app.view.local {
+                return err("只读预览模式不支持语录广场");
+            }
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            let res = st.start_fetch_index(app);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            match res {
+                Ok(()) => ok(payload),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_preview_online" => {
+            if !app.view.local {
+                return err("只读预览模式不支持语录广场");
+            }
+            let Some(id) = params.get("id").and_then(Value::as_str) else {
+                return err("缺少语录包 ID");
+            };
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            st.poll(app);
+            let res = st.start_preview_online(app, id);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            match res {
+                Ok(()) => ok(payload),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_preview_local_text" => {
+            if !app.view.local {
+                return err("只读预览模式不支持导入语录包");
+            }
+            let filename = params
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("local.vttpack.json")
+                .to_owned();
+            let Some(content) = params.get("content").and_then(Value::as_str) else {
+                return err("缺少语录包内容");
+            };
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            let res = st.load_preview_local_text(app, filename, content);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            match res {
+                Ok(()) => ok(payload),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_preview_refresh" => {
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            st.refresh_preview_analysis(app);
+            let payload = st.state_json(app);
+            app.webui_packs = Some(st);
+            ok(payload)
+        }
+        "packs_preview_page" => {
+            let Some(st) = app.webui_packs.as_ref() else {
+                return err("当前没有可预览的语录包。");
+            };
+            let category_index = params
+                .get("category_index")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            let query = params.get("query").and_then(Value::as_str).unwrap_or("");
+            let only_new = params
+                .get("only_new")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(60) as usize;
+            match st.preview_page(category_index, query, only_new, offset, limit) {
+                Ok(page) => ok(page),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_preview_close" => {
+            if let Some(st) = app.webui_packs.as_mut() {
+                st.close_preview();
+            }
+            ok(json!({"closed": true}))
+        }
+        "packs_import_commit" => {
+            if !app.view.local {
+                return err("只读预览模式不支持导入语录包");
+            }
+            let mut st = app
+                .webui_packs
+                .take()
+                .unwrap_or_else(packs_bridge::WebPacks::new);
+            let res = st.commit_import(hwnd, app, params);
+            let state = st.state_json(app);
+            app.webui_packs = Some(st);
+            match res {
+                Ok(report) => ok(json!({
+                    "report": report,
+                    "state": state,
+                    "snapshot": build_snapshot(app),
+                })),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "packs_build_export" => {
+            if !app.view.local {
+                return err("只读预览模式不支持导出语录包");
+            }
+            match packs_bridge::build_export_pack(app, params) {
+                Ok((pack, pack_json, share_intro, submit_url)) => ok(json!({
+                    "meta": pack.meta,
+                    "category_count": pack.categories.len(),
+                    "message_count": pack.message_count(),
+                    "size_bytes": pack_json.len(),
+                    "pack_json": pack_json,
+                    "share_intro": share_intro,
+                    "submit_url": submit_url,
+                })),
+                Err(e) => err(&e.to_string()),
+            }
+        }
         _ => err("未知指令"),
     }
 }
@@ -1633,6 +1780,104 @@ pub(super) fn dispatch(hwnd: HWND) {
             let response = match dialogs::open_folder(hwnd, logs) {
                 Ok(()) => json!({"ok": true, "result": {"opened": true}}),
                 Err(e) => json!({"ok": false, "error": e.to_string()}),
+            };
+            let _ = call.reply.send(response);
+            continue;
+        }
+        if call.method == "packs_open_submit" {
+            let url = call.params.get("url").and_then(Value::as_str).unwrap_or("");
+            let response = match dialogs::open_submit_url(hwnd, url) {
+                Ok(()) => json!({"ok": true, "result": {"opened": true}}),
+                Err(e) => json!({"ok": false, "error": e.to_string()}),
+            };
+            let _ = call.reply.send(response);
+            continue;
+        }
+        if call.method == "packs_preview_local_pick" {
+            let guard = access(|app| {
+                if !app.view.local {
+                    return Err("只读预览模式不支持导入语录包");
+                }
+                if app.modal || app.sender.busy() {
+                    return Err("当前有未完成的操作");
+                }
+                app.modal = true;
+                Ok(())
+            });
+            let response = match guard {
+                None => json!({"ok": false, "error": "窗口不可用"}),
+                Some(Err(msg)) => json!({"ok": false, "error": msg}),
+                Some(Ok(())) => {
+                    let picked = management::choose_pack(hwnd, false, None);
+                    access(|app| app.modal = false);
+                    match picked {
+                        Ok(None) => json!({"ok": true, "result": {"cancelled": true}}),
+                        Ok(Some(path)) => access(|app| {
+                            let mut st = app
+                                .webui_packs
+                                .take()
+                                .unwrap_or_else(packs_bridge::WebPacks::new);
+                            let res = st.start_preview_local_file(app, path);
+                            let state = st.state_json(app);
+                            app.webui_packs = Some(st);
+                            match res {
+                                Ok(()) => json!({"ok": true, "result": {"cancelled": false, "state": state}}),
+                                Err(e) => json!({"ok": false, "error": e.to_string()}),
+                            }
+                        })
+                        .unwrap_or_else(|| json!({"ok": false, "error": "窗口不可用"})),
+                        Err(e) => json!({"ok": false, "error": e.to_string()}),
+                    }
+                }
+            };
+            let _ = call.reply.send(response);
+            continue;
+        }
+        if call.method == "packs_export_save" {
+            let built = access(|app| -> Result<_> {
+                if !app.view.local {
+                    return Err("只读预览模式不支持导出语录包".into());
+                }
+                if app.modal || app.sender.busy() {
+                    return Err("当前有未完成的操作".into());
+                }
+                let result = packs_bridge::build_export_pack(app, &call.params)?;
+                app.modal = true;
+                Ok(result)
+            });
+            let response = match built {
+                None => json!({"ok": false, "error": "窗口不可用"}),
+                Some(Err(e)) => json!({"ok": false, "error": e.to_string()}),
+                Some(Ok((pack, pack_json, share_intro, submit_url))) => {
+                    let suggested = format!("{}.vttpack.json", pack.meta.id);
+                    let picked = management::choose_pack(hwnd, true, Some(&suggested));
+                    access(|app| app.modal = false);
+                    match picked {
+                        Ok(None) => json!({"ok": true, "result": {"cancelled": true}}),
+                        Ok(Some(path)) => access(|app| -> Result<Value> {
+                            management::validate_export_path(app, &path)?;
+                            vtt_storage::write_pack(&path, &pack)?;
+                            app.view.status = format!("已导出语录包到 {}", path.display());
+                            Ok(json!({
+                                "cancelled": false,
+                                "path": path.display().to_string(),
+                                "meta": pack.meta,
+                                "category_count": pack.categories.len(),
+                                "message_count": pack.message_count(),
+                                "size_bytes": pack_json.len(),
+                                "pack_json": pack_json,
+                                "share_intro": share_intro,
+                                "submit_url": submit_url,
+                            }))
+                        })
+                        .map(|res| match res {
+                            Ok(result) => json!({"ok": true, "result": result}),
+                            Err(e) => json!({"ok": false, "error": e.to_string()}),
+                        })
+                        .unwrap_or_else(|| json!({"ok": false, "error": "窗口不可用"})),
+                        Err(e) => json!({"ok": false, "error": e.to_string()}),
+                    }
+                }
             };
             let _ = call.reply.send(response);
             continue;
@@ -1709,6 +1954,7 @@ pub(super) fn dispatch(hwnd: HWND) {
                     | "mcp_rotate"
                     | "clear_messages"
                     | "import_txt_commit"
+                    | "packs_import_commit"
             );
             trigger_exit = call.method == "update_install"
                 && res.get("ok").and_then(Value::as_bool) == Some(true);
@@ -1823,7 +2069,10 @@ mod tests {
         assert!(blocks_when_modal("save_settings"));
         assert!(blocks_when_modal("update_install"));
         assert!(blocks_when_modal("delete_messages"));
+        assert!(blocks_when_modal("packs_import_commit"));
         assert!(blocks_when_modal("open_native"));
+        assert!(!blocks_when_modal("packs_state"));
+        assert!(!blocks_when_modal("packs_preview_page"));
         assert!(!blocks_when_modal("get_snapshot"));
         assert!(!blocks_when_modal("query_page"));
         assert!(!blocks_when_modal("query_scope_rows"));

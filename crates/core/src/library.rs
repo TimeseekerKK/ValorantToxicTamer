@@ -62,6 +62,21 @@ pub fn validate_message(text: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+pub fn validate_category_name(name: &str) -> Result<(), &'static str> {
+    if name.trim() != name
+        || !(1..=40).contains(&name.chars().count())
+        || name.chars().any(|ch| {
+            matches!(
+                get_general_category(ch),
+                Control | Format | PrivateUse | Surrogate | Unassigned
+            )
+        })
+    {
+        return Err("类别名称无效");
+    }
+    Ok(())
+}
+
 impl Library {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.version != 2 {
@@ -78,17 +93,7 @@ impl Library {
             {
                 return Err("类别重复或内置类别无效");
             }
-            if c.name.trim() != c.name
-                || !(1..=40).contains(&c.name.chars().count())
-                || c.name.chars().any(|ch| {
-                    matches!(
-                        get_general_category(ch),
-                        Control | Format | PrivateUse | Surrogate | Unassigned
-                    )
-                })
-            {
-                return Err("类别名称无效");
-            }
+            validate_category_name(&c.name)?;
         }
         if !ids.contains(UNCATEGORIZED) {
             return Err("缺少未分类类别");

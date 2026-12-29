@@ -22,6 +22,10 @@ pub enum Change {
     Move(Vec<usize>, String),
     Swap(usize, usize),
     Restore(Library),
+    ImportPack {
+        categories: Vec<Category>,
+        messages: Vec<Message>,
+    },
 }
 
 pub struct Session {
@@ -100,6 +104,23 @@ impl Session {
             Change::Restore(value) => {
                 next = value;
                 reset.extend(self.groups.keys().cloned());
+            }
+            Change::ImportPack {
+                categories,
+                messages,
+            } => {
+                for mut category in categories {
+                    category.name = category.name.trim().into();
+                    reset.insert(category.id.clone());
+                    next.categories.push(category);
+                }
+                if !messages.is_empty() {
+                    reset.insert(ALL.into());
+                }
+                for message in messages {
+                    reset.insert(message.category.clone());
+                    next.messages.push(message);
+                }
             }
             Change::Create(mut category) => {
                 category.name = category.name.trim().into();
