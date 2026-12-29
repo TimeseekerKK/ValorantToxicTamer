@@ -62,6 +62,8 @@
   let selectedTags = $state<string[]>([]);
   let customTagInput = $state('');
   let includeWheel = $state(false);
+  let agreeCompliance = $state(false);
+  let agreeLicense = $state(false);
   let exportResult = $state<PackExportResult | null>(null);
   let exportError = $state('');
   let exportBusy = $state(false);
@@ -257,6 +259,7 @@
     } else {
       shareCatIds = [...shareCatIds, id];
     }
+    agreeCompliance = false;
     exportResult = null;
   }
 
@@ -298,6 +301,8 @@
       tags: selectedTags,
       pack_version: packVersion,
       include_wheel: includeWheel,
+      agreed_compliance: agreeCompliance,
+      agreed_license: agreeLicense,
     };
   }
 
@@ -344,7 +349,13 @@
     }
   }
 
+  let submitAgreed = $derived(agreeCompliance && agreeLicense);
+
   async function openGitHubSubmit() {
+    if (!submitAgreed) {
+      exportError = '投稿到社区前，请先手动勾选上方两项合规与授权确认。';
+      return;
+    }
     const res = exportResult ?? (await generateExportPreview());
     if (!res) return;
     if (res.submit_prefilled) {
@@ -871,8 +882,38 @@
               </div>
             {/if}
 
-            <!-- Step 3: Actions & Share Intro Output -->
+            <!-- Step 3: Confirmations, Actions & Share Intro Output -->
             <div class="card-elevated rounded-[6px] p-4 space-y-3">
+              <div class="rounded-[5px] border border-hairline bg-paper/75 p-3 space-y-2">
+                <div class="text-[11px] font-bold tracking-wider text-ink-soft">
+                  投稿至社区前请手动确认（仅本地导出无需勾选）
+                </div>
+                <label class="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-ink select-none">
+                  <input
+                    type="checkbox"
+                    bind:checked={agreeCompliance}
+                    onchange={() => {
+                      exportResult = null;
+                      exportError = '';
+                    }}
+                    class="mt-0.5 h-3.5 w-3.5 shrink-0 rounded accent-[#E13242]"
+                  />
+                  <span>我已核对全部消息内容,不含色情涉政或广告引流,后果自负</span>
+                </label>
+                <label class="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-ink select-none">
+                  <input
+                    type="checkbox"
+                    bind:checked={agreeLicense}
+                    onchange={() => {
+                      exportResult = null;
+                      exportError = '';
+                    }}
+                    class="mt-0.5 h-3.5 w-3.5 shrink-0 rounded accent-[#E13242]"
+                  />
+                  <span>我同意将本语录包以 CC0-1.0 方式公开共享供社区玩家自由导入与使用</span>
+                </label>
+              </div>
+
               <div class="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -894,8 +935,9 @@
                 </button>
                 <button
                   type="button"
-                  disabled={exportBusy || shareCatIds.length === 0}
+                  disabled={exportBusy || shareCatIds.length === 0 || !submitAgreed}
                   onclick={() => void openGitHubSubmit()}
+                  title={submitAgreed ? '打开 GitHub Discussions 发帖页' : '请先手动勾选上方两项确认'}
                   class="inline-flex items-center gap-1.5 rounded-[4px] bg-gradient-to-b from-[#FF5261] to-[#E13242] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:brightness-105 disabled:opacity-45"
                 >
                   <Send class="h-3.5 w-3.5" />

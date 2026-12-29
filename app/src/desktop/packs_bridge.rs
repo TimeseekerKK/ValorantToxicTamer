@@ -566,6 +566,14 @@ pub(super) fn build_export_pack(
         .get("include_wheel")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let agreed_compliance = params
+        .get("agreed_compliance")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let agreed_license = params
+        .get("agreed_license")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     let mut tags: Vec<String> = params
         .get("tags")
@@ -672,7 +680,7 @@ pub(super) fn build_export_pack(
         return Err("生成的语录包超过 1 MiB 大小上限，请减少部分消息后重试。".into());
     }
     let share_intro = pack.share_intro();
-    let submit_link = packs::build_submit_link(&pack);
+    let submit_link = packs::build_submit_link(&pack, agreed_compliance, agreed_license);
     Ok((pack, pack_json, share_intro, submit_link))
 }
 
