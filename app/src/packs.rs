@@ -16,6 +16,7 @@ use windows::{
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub type Cancel = AtomicBool;
 
+pub const OWNER: &str = "TimeseekerKK";
 pub const REPOSITORY: &str = "TimeseekerKK/ValorantToxicTamer-Packs";
 pub const BASE_URL: &str = "https://timeseekerkk.github.io/ValorantToxicTamer-Packs";
 pub const INDEX_URL: &str = "https://timeseekerkk.github.io/ValorantToxicTamer-Packs/index.json";
@@ -311,10 +312,15 @@ pub fn build_submit_url(pack: &Pack) -> String {
     let title = format!("[语录包投稿] {}", pack.meta.name);
     let tags = pack.meta.tags.join(", ");
     let intro = pack.share_intro();
+    let pack_id = if pack.meta.author.eq_ignore_ascii_case(OWNER) {
+        pack.meta.id.as_str()
+    } else {
+        ""
+    };
     let params = [
         ("template", "submit-pack.yml"),
         ("title", title.as_str()),
-        ("pack_id", pack.meta.id.as_str()),
+        ("pack_id", pack_id),
         ("pack_name", pack.meta.name.as_str()),
         ("author", pack.meta.author.as_str()),
         ("tags", tags.as_str()),
@@ -408,6 +414,10 @@ mod tests {
         assert!(is_trusted_submit_url(&url));
         assert!(url.contains("template=submit-pack.yml"));
         assert!(url.contains("pack_id=gentle-comeback"));
+        let mut other = demo_pack();
+        other.meta.author = "OtherPlayer".into();
+        let other_url = build_submit_url(&other);
+        assert!(other_url.contains("pack_id=&"));
         assert!(!is_trusted_submit_url("https://example.com/phish"));
     }
 }

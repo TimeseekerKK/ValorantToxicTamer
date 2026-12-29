@@ -633,10 +633,15 @@ pub(super) fn build_export_pack(
             bytes[0], bytes[1], bytes[2], bytes[3]
         )
     };
-    let id = if raw_id.is_empty() {
-        slugify_pack_id(&name, &fallback_id)
+    let is_owner = author.eq_ignore_ascii_case(packs::OWNER);
+    let id = if is_owner {
+        if raw_id.is_empty() {
+            slugify_pack_id(&name, &fallback_id)
+        } else {
+            raw_id
+        }
     } else {
-        raw_id
+        fallback_id
     };
     let updated_at = current_utc_date();
 

@@ -282,11 +282,13 @@
     exportResult = null;
   }
 
+  let isMaintainerAuthor = $derived(packAuthor.trim().toLowerCase() === 'timeseekerkk');
+
   function buildExportPayload() {
     return {
       category_ids: shareCatIds,
       uncategorized_name: uncategorizedDisplayName,
-      id: packId,
+      id: isMaintainerAuthor ? packId : '',
       name: packName,
       author: packAuthor,
       description: packDescription,
@@ -302,7 +304,7 @@
     try {
       const res = await rpc<PackExportResult>('packs_build_export', buildExportPayload());
       exportResult = res;
-      if (!packId.trim()) packId = res.meta.id;
+      if (isMaintainerAuthor && !packId.trim()) packId = res.meta.id;
       return res;
     } catch (err) {
       exportError = err instanceof Error ? err.message : String(err);
@@ -320,7 +322,7 @@
       if (!res.cancelled) {
         exportResult = res;
         savedPath = res.path ?? '';
-        if (!packId.trim()) packId = res.meta.id;
+        if (isMaintainerAuthor && !packId.trim()) packId = res.meta.id;
         onToast('success', '已导出 .vttpack.json 语录包文件');
       }
     } catch (err) {
@@ -402,9 +404,6 @@
             <div class="flex items-center gap-2">
               <Compass class="h-4 w-4 text-valorant" />
               <h2 class="text-sm font-bold text-ink">语录广场</h2>
-              <span class="rounded-[3px] border border-hairline bg-surface px-1.5 py-0.5 text-[10px] text-muted">
-                社区在线精选 · 非软件内置
-              </span>
             </div>
             <p class="mt-0.5 text-[11px] text-muted">
               浏览并完整预览社区语录包后安全合并导入，或打包自己的语录导出分享 / 投稿至 GitHub Pages
@@ -710,17 +709,26 @@
                 </div>
                 <div>
                   <label for="pack-id" class="mb-1 block text-[11px] font-medium text-ink-soft">
-                    语录包 ID（英文短标识，留空自动生成）
+                    {isMaintainerAuthor ? '语录包 ID（维护者自定义，留空自动生成）' : '语录包 ID'}
                   </label>
-                  <input
-                    id="pack-id"
-                    type="text"
-                    maxlength={64}
-                    bind:value={packId}
-                    oninput={() => (exportResult = null)}
-                    placeholder="例如：gentle-comeback"
-                    class="w-full rounded-[4px] border border-hairline-strong bg-surface px-3 py-1.5 font-mono text-xs text-ink focus:border-ink/70 focus:outline-none"
-                  />
+                  {#if isMaintainerAuthor}
+                    <input
+                      id="pack-id"
+                      type="text"
+                      maxlength={64}
+                      bind:value={packId}
+                      oninput={() => (exportResult = null)}
+                      placeholder="例如：gentle-comeback"
+                      class="w-full rounded-[4px] border border-hairline-strong bg-surface px-3 py-1.5 font-mono text-xs text-ink focus:border-ink/70 focus:outline-none"
+                    />
+                  {:else}
+                    <div
+                      id="pack-id"
+                      class="flex h-[30px] items-center rounded-[4px] border border-hairline bg-paper px-3 font-mono text-xs text-muted"
+                    >
+                      {exportResult?.meta.id ?? '自动生成（打包或入库时分配）'}
+                    </div>
+                  {/if}
                 </div>
                 <div>
                   <label for="pack-ver" class="mb-1 block text-[11px] font-medium text-ink-soft">
@@ -898,7 +906,7 @@
 
               <div class="rounded-[4px] bg-paper/80 px-3 py-2 text-[11px] leading-relaxed text-muted">
                 <strong class="text-ink-soft">投稿上线说明：</strong>
-                点击「前往 GitHub 投稿」会自动复制校验通过的语录包 JSON 并打开预填表单；粘贴 JSON（或附上导出的 .vttpack.json）并提交 Issue 后，维护者审核通过并打上 <code class="font-mono text-ink">approved</code> 标签，GitHub Actions 会自动合入并同步到语录广场（严禁脏话辱骂、人身攻击与引流广告）。
+                点击「前往 GitHub 投稿」会自动复制校验通过的语录包 JSON 并打开预填表单；粘贴 JSON（或附上导出的 .vttpack.json）并提交 Issue 后，维护者审核通过并打上 <code class="font-mono text-ink">approved</code> 标签，GitHub Actions 会自动合入并同步到语录广场（请确保不含色情涉政或广告引流，后果自负）。
               </div>
             </div>
           </div>
