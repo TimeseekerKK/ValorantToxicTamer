@@ -325,7 +325,13 @@ fn push_query_param(url: &mut String, key: &str, value: &str) {
     url.push_str(&percent_encode(value));
 }
 
-fn build_discussion_body(pack: &Pack, include_intro: bool, json_block: &str) -> String {
+fn build_discussion_body(
+    pack: &Pack,
+    include_intro: bool,
+    json_block: &str,
+    agreed_compliance: bool,
+    agreed_license: bool,
+) -> String {
     let tags = if pack.meta.tags.is_empty() {
         "无".to_owned()
     } else {
@@ -351,18 +357,19 @@ fn build_discussion_body(pack: &Pack, include_intro: bool, json_block: &str) -> 
         sections.push(format!("## 分享介绍\n\n{}", pack.share_intro()));
     }
 
-    sections.push(
+    let c1 = if agreed_compliance { "x" } else { " " };
+    let c2 = if agreed_license { "x" } else { " " };
+    sections.push(format!(
         "## 合规与授权确认\n\n\
-         - [x] 我已核对全部消息内容,不含色情涉政或广告引流,后果自负\n\
-         - [x] 我同意将本语录包以 CC0-1.0 方式公开共享供社区玩家自由导入与使用"
-            .to_owned(),
-    );
+         - [{c1}] 我已核对全部消息内容,不含色情涉政或广告引流,后果自负\n\
+         - [{c2}] 我同意将本语录包以 CC0-1.0 方式公开共享供社区玩家自由导入与使用"
+    ));
 
     sections.push(format!("## 语录包 JSON 内容\n\n```json\n{json_block}\n```"));
     sections.join("\n\n")
 }
 
-pub fn build_submit_link(pack: &Pack) -> SubmitLink {
+pub fn build_submit_link(pack: &Pack, agreed_compliance: bool, agreed_license: bool) -> SubmitLink {
     let title = format!("[语录包分享] {}", pack.meta.name);
     let mut base = String::from(SUBMIT_DISCUSSION_PREFIX);
     push_query_param(&mut base, "category", SUBMIT_DISCUSSION_CATEGORY);
@@ -370,7 +377,13 @@ pub fn build_submit_link(pack: &Pack) -> SubmitLink {
 
     if let Ok(compact_json) = serde_json::to_string(pack) {
         for include_intro in [true, false] {
-            let body = build_discussion_body(pack, include_intro, &compact_json);
+            let body = build_discussion_body(
+                pack,
+                include_intro,
+                &compact_json,
+                agreed_compliance,
+                agreed_license,
+            );
             let encoded_body = percent_encode(&body);
             if base.len() + "&body=".len() + encoded_body.len() <= MAX_SUBMIT_URL_LEN {
                 let mut url = base;
@@ -386,7 +399,13 @@ pub fn build_submit_link(pack: &Pack) -> SubmitLink {
 
     let placeholder = "请删除本行并按 Ctrl + V 粘贴客户端已复制的语录包 JSON 内容";
     for include_intro in [true, false] {
-        let body = build_discussion_body(pack, include_intro, placeholder);
+        let body = build_discussion_body(
+            pack,
+            include_intro,
+            placeholder,
+            agreed_compliance,
+            agreed_license,
+        );
         let encoded_body = percent_encode(&body);
         if base.len() + "&body=".len() + encoded_body.len() <= MAX_SUBMIT_URL_LEN {
             let mut url = base;
@@ -480,16 +499,21 @@ mod tests {
 
     #[test]
     fn submit_url_is_trusted_and_prefills_small_packs_only() {
-        let small = build_submit_link(&demo_pack());
+        let small = build_submit_link(&demo_pack(), true, true);
         assert!(is_trusted_submit_url(&small.url));
         assert!(small.prefilled_json);
         assert!(small.url.contains("category=show-and-tell"));
         assert!(small.url.contains("&body="));
         assert!(small.url.contains("gentle-comeback"));
+        assert!(small.url.contains("%5Bx%5D"));
+
+        let unchecked = build_submit_link(&demo_pack(), false, false);
+        assert!(!unchecked.url.contains("%5Bx%5D"));
+        assert!(unchecked.url.contains("%5B%20%5D"));
 
         let mut other = demo_pack();
         other.meta.author = "OtherPlayer".into();
-        let other_link = build_submit_link(&other);
+        let other_link = build_submit_link(&other, true, true);
         assert!(is_trusted_submit_url(&other_link.url));
         assert!(other_link.prefilled_json);
 
@@ -497,7 +521,7 @@ mod tests {
         large.categories[0].messages = (1..=60)
             .map(|i| format!("这是一条用于测试大语录包降级剪贴板粘贴指引的中文消息第{i}条"))
             .collect();
-        let large_link = build_submit_link(&large);
+        let large_link = build_submit_link(&large, true, true);
         assert!(is_trusted_submit_url(&large_link.url));
         assert!(!large_link.prefilled_json);
         assert!(large_link.url.contains("&body="));
