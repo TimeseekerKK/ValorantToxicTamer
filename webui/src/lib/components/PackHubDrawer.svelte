@@ -355,7 +355,7 @@
       }
       try {
         await rpc('packs_open_submit', { url: res.submit_url });
-        onToast('success', '已自动填好表单与语录包内容，在网页中勾选确认并提交即可');
+        onToast('success', '已自动填好 Discussions 帖子与语录包内容，确认后直接点击发表即可');
       } catch (err) {
         exportError = err instanceof Error ? err.message : String(err);
       }
@@ -386,7 +386,7 @@
       submitOpened = true;
       onToast(
         'info',
-        '已打开 GitHub 投稿页：请在「语录包 JSON 内容」框按 Ctrl + V 粘贴，勾选确认后提交',
+        '已打开 GitHub Discussions 发帖页：请在「语录包 JSON 内容」处按 Ctrl + V 粘贴后发表',
       );
     } catch (err) {
       exportError = err instanceof Error ? err.message : String(err);
@@ -946,7 +946,7 @@
 
               <div class="rounded-[4px] bg-paper/80 px-3 py-2 text-[11px] leading-relaxed text-muted">
                 <strong class="text-ink-soft">投稿上线说明：</strong>
-                点击「前往 GitHub 投稿」后，小语录包会自动填好全部表单与正文，直接勾选确认提交即可；较大语录包会先弹出指引并自动复制正文，打开网页后在「语录包 JSON 内容」框按 <kbd class="rounded border border-hairline-strong bg-surface px-1 py-0.2 font-mono text-[10px] text-ink">Ctrl + V</kbd> 粘贴并勾选确认提交。维护者审核通过并打上 <code class="font-mono text-ink">approved</code> 标签后将自动上线（请确保不含色情涉政或广告引流，后果自负）。
+                点击「前往 GitHub 投稿」会打开社区 <strong>Discussions</strong> 发帖页：小语录包会自动填好全部介绍、声明与正文，确认后直接发表即可；较大语录包会先弹出指引并自动复制正文，打开网页后替换正文中的占位行按 <kbd class="rounded border border-hairline-strong bg-surface px-1 py-0.2 font-mono text-[10px] text-ink">Ctrl + V</kbd> 粘贴并发表。维护者审核通过并打上 <code class="font-mono text-ink">approved</code> 标签后将自动上线（请确保不含色情涉政或广告引流，后果自负）。
               </div>
             </div>
           </div>
@@ -1058,14 +1058,14 @@
             <ol class="space-y-2 rounded-[5px] border border-hairline bg-surface/70 p-3.5 text-xs leading-relaxed text-ink">
               <li class="flex items-start gap-2">
                 <span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-valorant text-[10px] font-bold text-white">1</span>
-                <span>点击下方 <strong>「复制内容并打开 GitHub 投稿页」</strong>，包名、作者、标签和简介会自动填好。</span>
+                <span>点击下方 <strong>「复制内容并打开 Discussions 发帖页」</strong>，标题、语录包介绍与合规确认已自动填好。</span>
               </li>
               <li class="flex items-start gap-2">
                 <span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-valorant text-[10px] font-bold text-white">2</span>
                 <span>
-                  拉到网页最下方的 <strong>「语录包 JSON 内容」</strong> 输入框，点一下按
+                  拉到正文最下方的 <strong>「语录包 JSON 内容」</strong> 代码块里，删掉占位提示行并按
                   <kbd class="mx-0.5 rounded border border-hairline-strong bg-paper px-1.5 py-0.5 font-mono text-[11px] font-semibold text-valorant">Ctrl + V</kbd>
-                  粘贴，再勾选底部确认框点击提交即可。
+                  粘贴，核对无误后点击 <strong>Start discussion</strong> 发表即可。
                 </span>
               </li>
             </ol>
@@ -1095,7 +1095,7 @@
                 class="inline-flex items-center gap-1.5 rounded-[4px] bg-gradient-to-b from-[#FF5261] to-[#E13242] px-4 py-1.5 text-xs font-semibold text-white shadow-xs hover:brightness-105"
               >
                 <Send class="h-3.5 w-3.5" />
-                <span>{submitOpened ? '再次打开投稿页' : '复制内容并打开 GitHub 投稿页'}</span>
+                <span>{submitOpened ? '再次打开 Discussions' : '复制内容并打开 Discussions 发帖页'}</span>
                 <ExternalLink class="h-3 w-3 opacity-80" />
               </button>
             </div>

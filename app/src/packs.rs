@@ -20,8 +20,9 @@ pub const OWNER: &str = "TimeseekerKK";
 pub const REPOSITORY: &str = "TimeseekerKK/ValorantToxicTamer-Packs";
 pub const BASE_URL: &str = "https://timeseekerkk.github.io/ValorantToxicTamer-Packs";
 pub const INDEX_URL: &str = "https://timeseekerkk.github.io/ValorantToxicTamer-Packs/index.json";
-pub const SUBMIT_ISSUE_PREFIX: &str =
-    "https://github.com/TimeseekerKK/ValorantToxicTamer-Packs/issues/new";
+pub const SUBMIT_DISCUSSION_PREFIX: &str =
+    "https://github.com/TimeseekerKK/ValorantToxicTamer-Packs/discussions/new";
+pub const SUBMIT_DISCUSSION_CATEGORY: &str = "show-and-tell";
 pub const MAX_INDEX_BYTES: u64 = 512 * 1024;
 pub const MAX_PACK_DOWNLOAD_BYTES: u64 = MAX_PACK_BYTES as u64;
 
@@ -324,54 +325,88 @@ fn push_query_param(url: &mut String, key: &str, value: &str) {
     url.push_str(&percent_encode(value));
 }
 
-pub fn build_submit_link(pack: &Pack) -> SubmitLink {
-    let title = format!("[语录包投稿] {}", pack.meta.name);
-    let tags = pack.meta.tags.join(", ");
-    let pack_id = if pack.meta.author.eq_ignore_ascii_case(OWNER) {
-        pack.meta.id.as_str()
+fn build_discussion_body(pack: &Pack, include_intro: bool, json_block: &str) -> String {
+    let tags = if pack.meta.tags.is_empty() {
+        "无".to_owned()
     } else {
-        ""
+        pack.meta.tags.join(", ")
     };
-    let mut url = String::from(SUBMIT_ISSUE_PREFIX);
-    for (k, v) in [
-        ("template", "submit-pack.yml"),
-        ("title", title.as_str()),
-        ("pack_id", pack_id),
-        ("pack_name", pack.meta.name.as_str()),
-        ("author", pack.meta.author.as_str()),
-        ("tags", tags.as_str()),
-        ("description", pack.meta.description.as_str()),
-    ] {
-        push_query_param(&mut url, k, v);
+    let mut sections = Vec::new();
+    let mut info = vec![
+        "## 语录包信息".to_owned(),
+        String::new(),
+        format!("- 名称：{}", pack.meta.name),
+        format!("- 作者：{}", pack.meta.author),
+        format!("- 标签：{tags}"),
+    ];
+    if pack.meta.author.eq_ignore_ascii_case(OWNER) {
+        info.push(format!("- 自定义 ID：`{}`", pack.meta.id));
+    }
+    if !pack.meta.description.is_empty() {
+        info.push(format!("- 简介：{}", pack.meta.description));
+    }
+    sections.push(info.join("\n"));
+
+    if include_intro {
+        sections.push(format!("## 分享介绍\n\n{}", pack.share_intro()));
     }
 
-    let intro = pack.share_intro();
-    let encoded_intro = percent_encode(&intro);
-    if url.len() + "&share_intro=".len() + encoded_intro.len() <= MAX_SUBMIT_URL_LEN {
-        url.push_str("&share_intro=");
-        url.push_str(&encoded_intro);
-    }
+    sections.push(
+        "## 合规与授权确认\n\n\
+         - [x] 我已核对全部消息内容,不含色情涉政或广告引流,后果自负\n\
+         - [x] 我同意将本语录包以 CC0-1.0 方式公开共享供社区玩家自由导入与使用"
+            .to_owned(),
+    );
+
+    sections.push(format!("## 语录包 JSON 内容\n\n```json\n{json_block}\n```"));
+    sections.join("\n\n")
+}
+
+pub fn build_submit_link(pack: &Pack) -> SubmitLink {
+    let title = format!("[语录包分享] {}", pack.meta.name);
+    let mut base = String::from(SUBMIT_DISCUSSION_PREFIX);
+    push_query_param(&mut base, "category", SUBMIT_DISCUSSION_CATEGORY);
+    push_query_param(&mut base, "title", &title);
 
     if let Ok(compact_json) = serde_json::to_string(pack) {
-        let encoded_json = percent_encode(&compact_json);
-        if url.len() + "&pack_json=".len() + encoded_json.len() <= MAX_SUBMIT_URL_LEN {
-            url.push_str("&pack_json=");
-            url.push_str(&encoded_json);
+        for include_intro in [true, false] {
+            let body = build_discussion_body(pack, include_intro, &compact_json);
+            let encoded_body = percent_encode(&body);
+            if base.len() + "&body=".len() + encoded_body.len() <= MAX_SUBMIT_URL_LEN {
+                let mut url = base;
+                url.push_str("&body=");
+                url.push_str(&encoded_body);
+                return SubmitLink {
+                    url,
+                    prefilled_json: true,
+                };
+            }
+        }
+    }
+
+    let placeholder = "请删除本行并按 Ctrl + V 粘贴客户端已复制的语录包 JSON 内容";
+    for include_intro in [true, false] {
+        let body = build_discussion_body(pack, include_intro, placeholder);
+        let encoded_body = percent_encode(&body);
+        if base.len() + "&body=".len() + encoded_body.len() <= MAX_SUBMIT_URL_LEN {
+            let mut url = base;
+            url.push_str("&body=");
+            url.push_str(&encoded_body);
             return SubmitLink {
                 url,
-                prefilled_json: true,
+                prefilled_json: false,
             };
         }
     }
 
     SubmitLink {
-        url,
+        url: base,
         prefilled_json: false,
     }
 }
 
 pub fn is_trusted_submit_url(url: &str) -> bool {
-    url.starts_with(SUBMIT_ISSUE_PREFIX) && !url.contains(['\r', '\n']) && url.len() <= 6000
+    url.starts_with(SUBMIT_DISCUSSION_PREFIX) && !url.contains(['\r', '\n']) && url.len() <= 6000
 }
 
 #[cfg(test)]
@@ -448,14 +483,14 @@ mod tests {
         let small = build_submit_link(&demo_pack());
         assert!(is_trusted_submit_url(&small.url));
         assert!(small.prefilled_json);
-        assert!(small.url.contains("template=submit-pack.yml"));
-        assert!(small.url.contains("pack_id=gentle-comeback"));
-        assert!(small.url.contains("&pack_json="));
+        assert!(small.url.contains("category=show-and-tell"));
+        assert!(small.url.contains("&body="));
+        assert!(small.url.contains("gentle-comeback"));
 
         let mut other = demo_pack();
         other.meta.author = "OtherPlayer".into();
         let other_link = build_submit_link(&other);
-        assert!(other_link.url.contains("pack_id=&"));
+        assert!(is_trusted_submit_url(&other_link.url));
         assert!(other_link.prefilled_json);
 
         let mut large = demo_pack();
@@ -465,8 +500,11 @@ mod tests {
         let large_link = build_submit_link(&large);
         assert!(is_trusted_submit_url(&large_link.url));
         assert!(!large_link.prefilled_json);
-        assert!(!large_link.url.contains("&pack_json="));
+        assert!(large_link.url.contains("&body="));
 
         assert!(!is_trusted_submit_url("https://example.com/phish"));
+        assert!(!is_trusted_submit_url(
+            "https://github.com/TimeseekerKK/ValorantToxicTamer-Packs/issues/new"
+        ));
     }
 }
